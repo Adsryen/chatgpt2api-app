@@ -318,3 +318,12 @@ test('a task image is reachable through an unguessable public link',async t=>{
   // The link works without a session, which is the point of a share link.
   assert.equal((await f.request('/api/runtime')).status, 401);
 });
+
+test('the admin route exposes the task history that public links resolve through',async t=>{
+  const {createAdminRoute} = await import('../lib/admin-route.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chatgpt2api-route-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const route = createAdminRoute({_adminKey:'route-secret', baseUrl:'http://127.0.0.1:38650', manager:{paths:{root}}}, {secret:'route-secret'});
+  assert.ok(route.taskHistory, 'the standalone server needs this to serve /f/ links');
+  assert.equal(typeof route.taskHistory.file, 'function');
+});
