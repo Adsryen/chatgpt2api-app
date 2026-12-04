@@ -38,6 +38,8 @@ async function fixture(t, {adminFetch, sessionToken} = {}) {
     requests.push({method:request.method,headers:Object.fromEntries(request.headers),body:await request.json()});
     return adminFetch ? adminFetch(request) : Response.json({items:[{ref:'redacted-account-reference',email:'test@example.com'}]});
   }};
+  const sharedFiles=new Map();
+  Object.assign(adminRoute,{taskHistory:{file(id){const entry=sharedFiles.get(id);if(!entry){const error=new Error('图片不存在');error.status=404;throw error}return entry;}}});
   const app = createStandaloneServer({manager,secret:SECRET,webPort:0,webRoot,adminRoute,...(sessionToken?{sessionToken}:{})});
   let address;
   try { address = await app.listen(); } catch (error) { fs.rmSync(root,{recursive:true,force:true}); throw error; }
@@ -59,7 +61,7 @@ async function fixture(t, {adminFetch, sessionToken} = {}) {
     assert.ok(setCookie);
     return {cookie:setCookie.split(';')[0],setCookie,response};
   }
-  return {app,url,token,manager,requests,request,login,root,webRoot,get starts(){return starts;}};
+  return {app,url,token,manager,requests,request,login,root,webRoot,sharedFiles,get starts(){return starts;}};
 }
 
 function rawRequest(url, {pathname='/',method='GET',headers={},body}={}) {
@@ -293,4 +295,26 @@ test('retry keeps an already-ready backend running without starting another proc
   const response=await f.request('/api/runtime/retry',{method:'POST',cookie,origin:f.url,body:{}});
   assert.equal(response.status,202);
   assert.equal(f.starts,0);
+});
+
+test('a task image is reachable through an unguessable public link',async t=>{
+  const f = await fixture(t);
+  const id = '30000000-0000-4000-8000-000000000001';
+  const bytes = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  f.sharedFiles.set(id, {mimeType:'image/png', data:bytes});
+  const link = await f.request('/f/' + id + '.png');
+  assert.equal(link.status, 200);
+  assert.equal(link.headers.get('content-type'), 'image/png');
+  assert.equal(link.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal(link.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await link.arrayBuffer()), bytes);
+  const head = await f.request('/f/' + id + '.png', {method:'HEAD'});
+  assert.equal(head.status, 200);
+  assert.equal((await head.arrayBuffer()).byteLength, 0);
+  // Unknown or malformed ids never scan the disk, and writes are refused.
+  assert.equal((await f.request('/f/30000000-0000-4000-8000-000000000002.png')).status, 404);
+  assert.equal((await f.request('/f/not-a-file.png')).status, 404);
+  assert.equal((await f.request('/f/' + id + '.png', {method:'POST'})).status, 405);
+  // The link works without a session, which is the point of a share link.
+  assert.equal((await f.request('/api/runtime')).status, 401);
 });

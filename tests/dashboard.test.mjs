@@ -757,6 +757,11 @@ test('gallery shows provenance and confirms cleanup before deleting actual files
   assert.match(ui.text(ui.render()),/图廊测试/);assert.match(ui.text(ui.render()),/上游原始图片保留/);
   clickButton(ui,'查看构建物');await flushPanel();
   assert.match(ui.text(dialog(ui)),/提示词/);assert.match(ui.text(dialog(ui)),/参考图片/);
+  const linkField=ui.find(dialog(ui),node=>node?.props?.['aria-label']==='图片外链');
+  assert.ok(linkField,'the detail offers a share link');
+  assert.equal(linkField.props.readOnly,true);
+  assert.match(linkField.props.value,new RegExp('/f/'+OUTPUT_FILE_ID+'\\.png$'));
+  assert.match(ui.text(dialog(ui)),/无需登录/);
   await findButton(ui,'清理此文件',dialog(ui)).props.onClick();await flushPanel();
   assert.equal(requests.filter(r=>r.path==='/local/gallery/delete').length,0);
   assert.match(ui.text(dialog(ui)),/68 B/);

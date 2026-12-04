@@ -39,6 +39,11 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
     return match?match[1].replace(/\s/g,''):'';
   }
   function fileBytes(value){const n=Math.max(0,Number(value)||0);return n<1024?`${n} B`:n<1024*1024?`${(n/1024).toFixed(1)} KB`:`${(n/1024/1024).toFixed(2)} MB`}
+  function publicFileUrl(id,mimeType){
+    const extension=mimeType==='image/jpeg'?'jpg':String(mimeType||'').split('/')[1]||'png';
+    const origin=globalThis.location&&/^https?:/.test(location.origin)?location.origin:'';
+    return `${origin}/f/${id}.${extension}`;
+  }
   function derivedSize(params){
     const ratio=detectRatio(params?.prompt||''),tier=String(params?.resolution||'');
     return ratio&&tier&&RATIO_SIZES[ratio]?RATIO_SIZES[ratio][tier]||'':'';
@@ -708,6 +713,12 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
           renderTaskFiles([item],{id:item.taskId,params:{...item.params,prompt:item.prompt||item.params?.prompt},type:item.taskType}),
           h('h4',null,'提示词'),h('p',{className:'c2a-task-prompt'},item.prompt||item.params?.prompt||'未记录提示词'),
           h('h4',null,'参数配置'),h('div',{className:'c2a-task-meta'},...Object.entries(item.params||{}).filter(([key])=>key!=='prompt').map(([key,value])=>h('span',{key},key+'：'+String(value)))),
+          h('h4',null,'外链'),
+          h('div',{className:'c2a-formrow'},
+            h('input',{className:'c2a-input',readOnly:true,value:publicFileUrl(item.id,item.mimeType),'aria-label':'图片外链',onFocus:e=>e.target.select()}),
+            h(Btn,{onClick:()=>copyWithFeedback(publicFileUrl(item.id,item.mimeType),'gallery-link-'+item.id)},copiedId==='gallery-link-'+item.id?'已复制':'复制链接')
+          ),
+          h('p',{className:'c2a-help'},'拿到链接的人无需登录即可打开；文件被清理后链接失效。'),
           h('h4',null,'参考图片'),item.referenceFiles?.length?renderTaskFiles(item.referenceFiles):h('p',{className:'c2a-help'},'未记录参考图片'),
           h('p',{className:'c2a-help'},`${formatKeyDate(item.createdAt)} · ${fileBytes(item.size)}${item.orphan?' · 原任务记录已移除':''}${item.role==='unknown'?' · 文件来源未知':''}`),
           item.deleteReason?h('p',{className:'c2a-help'},item.deleteReason):null,
