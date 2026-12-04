@@ -156,3 +156,33 @@ test('GIF and oversized output reuse is disabled with actionable reasons',async 
   assert.equal(a.canReuse,false);assert.match(a.reuseReason,/GIF/);
   assert.equal(b.canReuse,false);assert.match(b.reuseReason,/12/);
 });
+
+test('upstream originals are listed and removed through the management bridge',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'c2a-originals-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const calls=[];
+  const files=[
+    {path:'2026/12/04/a.png',date:'2026-12-04',size:1000},
+    {path:'2026/12/04/b.png',date:'2026-12-04',size:2500},
+  ];
+  const fetcher=async(url,options={})=>{
+    calls.push({url:String(url),method:options.method||'GET',body:options.body});
+    if(String(url).endsWith('/api/images'))return Response.json({items:files.map(f=>({...f,url:'http://x/'+f.path}))});
+    if(String(url).endsWith('/api/images/delete')){
+      const body=JSON.parse(options.body);
+      return Response.json({removed:body.paths.length});
+    }
+    return Response.json({error:'unexpected'},{status:500});
+  };
+  const history=new TaskHistory({root});
+  const handler=createAdminHandler({baseUrl:'http://127.0.0.1:38650',secret:'originals-secret',taskHistory:history,fetcher});
+  const listed=await handler.execute({path:'/local/upstream-images'});
+  assert.equal(listed.total,2);assert.equal(listed.bytes,3500);
+  assert.ok(!JSON.stringify(listed).includes('originals-secret'));
+  await assert.rejects(handler.execute({path:'/local/upstream-images/delete',method:'POST',body:{all:false,paths:[]}}),e=>/请选择/.test(e.message));
+  const removed=await handler.execute({path:'/local/upstream-images/delete',method:'POST',body:{all:true}});
+  assert.deepEqual(removed,{removed:2,bytes:3500,scope:'upstream-images'});
+  const deleteCall=calls.find(c=>c.url.endsWith('/api/images/delete'));
+  assert.equal(deleteCall.method,'POST');
+  assert.deepEqual(JSON.parse(deleteCall.body).paths,['2026/12/04/a.png','2026/12/04/b.png']);
+});

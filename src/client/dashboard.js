@@ -291,6 +291,8 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
     const [gallery,setGallery]=useState({items:[],page:1,pageSize:12,total:0,pageCount:1,loading:false,error:'',message:'',storage:{},scopeNote:''});
     const [galleryDetail,setGalleryDetail]=useState({id:'',item:null,loading:false,error:''});
     const [galleryCleanup,setGalleryCleanup]=useState(null);
+    const [galleryZoom,setGalleryZoom]=useState('');
+    const [originals,setOriginals]=useState({total:0,bytes:0,loading:false,error:'',message:'',busy:false,confirm:false});
     const [galleryBusy,setGalleryBusy]=useState(false);
     const galleryListRevision=useRef(0),galleryDetailRevision=useRef(0),continuationRevision=useRef(0);
     const taskFileCache=useRef(new Map());
@@ -363,7 +365,7 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
       setAccountPage(page);
       mainRef.current?.querySelector('.c2a-account-tablewrap')?.scrollTo({top:0});
     }
-    function changeTab(next){continuationRevision.current++;galleryListRevision.current++;closeGalleryDetail();setGalleryCleanup(null);setAccountDialog('');closeHistoryDetail();setTab(next)}
+    function changeTab(next){continuationRevision.current++;galleryListRevision.current++;closeGalleryDetail();setGalleryCleanup(null);setGalleryZoom('');setAccountDialog('');closeHistoryDetail();setTab(next)}
     function openAccountDialog(next){setAccountDialog(next)}
     function closeAccountDialog(){setAccountDialog('')}
     function reload(){setHealth(x=>({...x,loading:true}));setRefreshTick(x=>x+1)}
@@ -424,6 +426,7 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
     useEffect(()=>{
       if(tab!=='gallery')return;
       void loadGallery();
+      void loadOriginals();
       return()=>{galleryListRevision.current++};
     },[tab,gallery.page]);
     useEffect(()=>{
@@ -646,6 +649,22 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
       }catch(e){if(revision===galleryListRevision.current)setGallery(x=>({...x,loading:false,error:shortError(e)}))}
     }
     function closeGalleryDetail(){galleryDetailRevision.current++;setGalleryDetail({id:'',item:null,loading:false,error:''})}
+    async function loadOriginals(){
+      setOriginals(x=>({...x,loading:true,error:''}));
+      try{
+        const result=await upstream('/local/upstream-images',{timeoutMs:30000});
+        setOriginals(x=>({...x,total:Number(result.total)||0,bytes:Number(result.bytes)||0,loading:false}));
+      }catch(e){setOriginals(x=>({...x,loading:false,error:shortError(e)}))}
+    }
+    async function deleteOriginals(){
+      if(originals.busy)return;
+      setOriginals(x=>({...x,busy:true,error:'',message:''}));
+      try{
+        const result=await upstream('/local/upstream-images/delete',{method:'POST',body:{all:true},timeoutMs:120000});
+        setOriginals(x=>({...x,busy:false,confirm:false,message:`已清理 ${result.removed||0} 张原图，已释放 ${fileBytes(result.bytes)}。`}));
+        await loadOriginals();
+      }catch(e){setOriginals(x=>({...x,busy:false,error:shortError(e)}))}
+    }
     async function openGalleryDetail(id){
       const revision=++galleryDetailRevision.current;
       setGalleryDetail({id,item:null,loading:true,error:''});
@@ -694,6 +713,27 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
           item.deleteReason?h('p',{className:'c2a-help'},item.deleteReason):null,
           h(Btn,{danger:true,onClick:()=>previewGalleryDelete([item.id]),disabled:galleryBusy||!item.canDelete},'清理此文件')
         ):null);
+    }
+    function renderOriginalsCleanup(){
+      return h(Modal,{title:'确认清理服务器原图',id:'c2a-originals-title',wide:true,onClose:()=>{if(!originals.busy)setOriginals(x=>({...x,confirm:false}))},note:'原图删除后无法恢复；图廊副本、任务记录和提示词不受影响。'},
+        h('p',null,`将删除 ${originals.total} 张原图，预计释放 ${fileBytes(originals.bytes)}。`),
+        h('p',{className:'c2a-help'},'这里清理的是上游生图服务自己保存的原图目录；图廊卡片里的清理只删除预览副本。'),
+        originals.error?h('p',{className:'c2a-alert',role:'alert'},originals.error):null,
+        h('div',{className:'c2a-formrow'},
+          h(Btn,{onClick:()=>setOriginals(x=>({...x,confirm:false})),disabled:originals.busy},'取消'),
+          h(Btn,{danger:true,onClick:deleteOriginals,disabled:originals.busy},originals.busy?'正在清理…':'确认清理原图')
+        )
+      );
+    }
+    function renderGalleryZoom(){
+      const item=gallery.items.find(current=>current.id===galleryZoom);
+      if(!item)return null;
+      return h(Modal,{title:'构建物预览',id:'c2a-gallery-zoom-title',wide:true,onClose:()=>setGalleryZoom(''),note:'关闭后回到图廊，构建物不会被修改。'},
+        taskFileUrls[item.id]&&!taskFileErrors[item.id]?h('img',{className:'c2a-reference-full',src:taskFileUrls[item.id],alt:item.prompt||'构建物'}):
+          h('p',{className:'c2a-alert',role:'alert'},taskFileErrors[item.id]||'图片尚未读取完成，请稍后重试'),
+        h('p',{className:'c2a-reference-filename'},`${item.name||item.id} · ${fileBytes(item.size)}`),
+        item.prompt?h('p',{className:'c2a-task-prompt'},item.prompt):null
+      );
     }
     function renderGalleryCleanup(){
       return h(Modal,{title:'确认清理构建物',id:'c2a-gallery-cleanup-title',wide:true,onClose:()=>{if(!galleryBusy)setGalleryCleanup(null)},note:'文件清理后将从服务器移除，历史记录中的相应图片也会失效；任务记录、提示词与参考关系仍保留。'},
@@ -1639,8 +1679,14 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
             h('span',null,`可用 ${gallery.storage?.fileCount||0} 个`),
             gallery.storage?.missingCount?h('span',null,`缺失 ${gallery.storage.missingCount} 个`):null
           ),
+          h('div',{className:'c2a-gallery-originals'},
+            h('span',null,originals.loading?'正在统计服务器原图…':`服务器原图 ${originals.total} 张 · ${fileBytes(originals.bytes)}`),
+            originals.message?h('span',{className:'c2a-gallery-originals-done'},originals.message):null,
+            originals.error?h('span',{className:'c2a-gallery-originals-error',role:'alert'},originals.error):null,
+            originals.total?h(Btn,{danger:true,onClick:()=>setOriginals(x=>({...x,confirm:true})),disabled:originals.busy},'清理原图'):null
+          ),
           gallery.items.length?h('div',{className:'c2a-gallery-grid'},...gallery.items.map(item=>h('figure',{key:item.id,className:'c2a-gallery-card'},
-            h('div',{className:'c2a-gallery-thumb'},
+            h('button',{type:'button',className:'c2a-gallery-thumb',disabled:!taskFileUrls[item.id]||!!taskFileErrors[item.id],'aria-label':`放大查看：${item.prompt||item.id}`,title:item.prompt||'',onClick:()=>setGalleryZoom(item.id)},
               taskFileUrls[item.id]&&!taskFileErrors[item.id]?h('img',{src:taskFileUrls[item.id],alt:item.prompt||'构建物',loading:'lazy',onError:()=>setTaskFileErrors(x=>({...x,[item.id]:'图片无法解码，文件可能已损坏'}))}):
               h('div',{className:'c2a-task-file-placeholder',role:taskFileErrors[item.id]?'alert':'status'},taskFileErrors[item.id]||(item.availability==='available'?'正在读取图片…':'图片已缺失'))
             ),
@@ -1659,7 +1705,9 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
               h(Btn,{disabled:gallery.loading||gallery.page>=gallery.pageCount,onClick:()=>setGallery(x=>({...x,page:x.page+1}))},'下一页')
             )),
           galleryDetail.id?renderGalleryDetail():null,
-          galleryCleanup?renderGalleryCleanup():null
+          galleryCleanup?renderGalleryCleanup():null,
+          galleryZoom?renderGalleryZoom():null,
+          originals.confirm?renderOriginalsCleanup():null
         ):
         tab==='advanced'?h('div',{className:'c2a-workspace'},
           h('div',{className:'c2a-sectiontitle'},h('div',null,h('h2',null,'高级账号导入'),h('p',null,text('使用本插件原生界面管理账号来源；不依赖原项目 Next.js 网页或额外部署。','管理已授权的账号来源，可导入 JSON、CPA 或 sub2api 账号。'))),h(Btn,{onClick:refreshPools,disabled:advancedBusy},advancedBusy?'处理中…':'刷新连接')),
