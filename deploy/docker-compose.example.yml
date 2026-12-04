@@ -1,0 +1,27 @@
+# Reference compose file for running the image behind a TLS reverse proxy.
+# Copy next to the data directory and adjust the values; the image itself is
+# published by .github/workflows/image.yml.
+services:
+  chatgpt2api:
+    image: ghcr.io/adsryen/chatgpt2api-app:latest
+    container_name: chatgpt2api
+    restart: unless-stopped
+    environment:
+      # Listen on all interfaces inside the container; the proxy connects to 38651.
+      C2A_BIND_WEB: "0.0.0.0"
+      C2A_BIND_API: "0.0.0.0"
+      # Host headers accepted for the management page, comma separated.
+      C2A_ALLOWED_HOSTS: "gpt2image.example.com"
+      # Public origin the browser reports after TLS termination.
+      C2A_PUBLIC_ORIGIN: "https://gpt2image.example.com"
+      C2A_COOKIE_SECURE: "1"
+      # Pins the management token so a restart does not invalidate the bookmark.
+      # Unset keeps a random per-launch token printed in the container log.
+      # C2A_ADMIN_TOKEN: "change-me-please"
+      CHATGPT2API_HOME: /data
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/data
+    ports:
+      - "38650:38650"
+      - "38651:38651"
