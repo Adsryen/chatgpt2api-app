@@ -1647,7 +1647,10 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
             h('figcaption',null,
               h('p',{className:'c2a-gallery-prompt',title:item.prompt||''},item.prompt||'未记录提示词'),
               h('p',{className:'c2a-gallery-meta'},`${formatKeyDate(item.createdAt)} · ${fileBytes(item.size)}${item.orphan?' · 原任务已移除':''}`),
-              h(Btn,{onClick:()=>openGalleryDetail(item.id),disabled:galleryDetail.loading},'查看构建物')
+              h('div',{className:'c2a-gallery-actions'},
+                h(Btn,{onClick:()=>openGalleryDetail(item.id),disabled:galleryDetail.loading},'查看构建物'),
+                h(Btn,{danger:true,onClick:()=>previewGalleryDelete([item.id]),disabled:galleryBusy||!item.canDelete,title:item.canDelete?'清理此文件并释放服务器空间':item.deleteReason||'此文件暂不可清理'},'清理')
+              )
             )
           ))):h('div',{className:'c2a-emptymini',role:'status'},gallery.loading?'正在读取图廊…':'还没有保存的构建物；生成图片后会出现在这里。'),
           h('div',{className:'c2a-pagination'},h('span',null,`共 ${gallery.total} 个 · 第 ${gallery.page} / ${gallery.pageCount} 页`),

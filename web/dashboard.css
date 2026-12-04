@@ -275,6 +275,7 @@
 .c2a-gallery-card figcaption{display:flex;flex-direction:column;gap:6px;padding:10px 11px;min-width:0}
 .c2a-gallery-prompt{margin:0;font-size:12px;line-height:1.6;color:var(--text-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .c2a-gallery-meta{margin:0;font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+.c2a-gallery-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px}
 .c2a-gallery-card .c2a-button{align-self:flex-start;padding:5px 9px;font-size:11px}
 .c2a-gallery-cleanup{margin:10px 0;padding-left:18px;font-size:12px;line-height:1.8;color:var(--text-secondary);overflow-wrap:anywhere}
 @media(max-width:600px){

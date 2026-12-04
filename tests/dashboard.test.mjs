@@ -851,6 +851,38 @@ test('a failed cleanup preview reports the reason and offers no confirmation',as
   cleanup();
 });
 
+test('gallery cards clean a file without opening its detail dialog',async()=>{
+  const removable={id:OUTPUT_FILE_ID,name:'output.png',role:'result',mimeType:'image/png',size:68,prompt:'可清理的构建物',params:{model:'gpt-image-2'},referenceFiles:[],availability:'available',canDelete:true,canReuse:true};
+  const kept={id:INPUT_FILE_ID,name:'input.png',role:'input',mimeType:'image/png',size:68,prompt:'被引用的参考图',params:{model:'gpt-image-2'},referenceFiles:[],availability:'available',canDelete:false,deleteReason:'其他任务仍引用此图片，已保留',canReuse:false,reuseReason:'GIF 暂不支持作为图片参考'};
+  let deleted=false;
+  const {ui,requests}=taskPanel(request=>{
+    if(request.path.startsWith('/local/gallery?')){const items=deleted?[]:[removable,kept];return {items,total:items.length,page:1,pageSize:12,pageCount:1,storage:{managedBytes:136,fileCount:2,missingCount:0},scopeNote:'仅清理副本'};}
+    if(request.path==='/local/gallery/delete-preview'){assert.deepEqual(request.body.ids,[OUTPUT_FILE_ID]);return {confirmationToken:'t2',files:[{id:OUTPUT_FILE_ID,name:'output.png',size:68,canDelete:true}],estimatedBytes:68};}
+    if(request.path==='/local/gallery/delete'){deleted=true;return {removed:1,removedBytes:68,alreadyMissing:0,skipped:0,failed:0};}
+    if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
+  });
+  clickButton(ui,'图廊');
+  const effect=ui.effects().find(entry=>entry.deps?.length===2&&entry.deps[0]==='gallery'&&entry.deps[1]===1);
+  const cleanup=effect.fn();await flushPanel();
+  // A protected card states why it cannot be cleaned and stays disabled.
+  const cards=ui.flatten(ui.render()).filter(node=>node?.props?.className==='c2a-gallery-card');
+  assert.equal(cards.length,2);
+  const keptButton=ui.flatten(cards[1]).find(node=>node?.type==='button'&&ui.text(node)==='清理');
+  assert.equal(keptButton.props.disabled,true);
+  assert.match(keptButton.props.title,/其他任务仍引用/);
+  // The removable card cleans straight from the list, through the same confirmation.
+  const cleanButton=ui.flatten(cards[0]).find(node=>node?.type==='button'&&ui.text(node)==='清理');
+  assert.equal(cleanButton.props.disabled,false);
+  await cleanButton.props.onClick();await flushPanel();
+  assert.equal(requests.filter(r=>r.path==='/local/gallery/delete').length,0,'cleanup still requires confirmation');
+  assert.match(ui.text(dialog(ui)),/预计释放 68 B/);
+  await findButton(ui,'确认清理文件',dialog(ui)).props.onClick();await flushPanel();
+  assert.equal(requests.filter(r=>r.path==='/local/gallery/delete').length,1);
+  assert.match(ui.text(ui.render()),/已释放 68 B/);
+  assert.equal(dialog(ui),undefined);
+  cleanup();
+});
+
 test('first image-page preferences do not overwrite parameters restored from history',async()=>{
   const task=taskRecord({params:{prompt:'保留历史模型和4K档位',model:'gpt-image-2.6',resolution:'4k'}});
   const {ui,requests}=taskPanel(request=>{
