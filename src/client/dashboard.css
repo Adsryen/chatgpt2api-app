@@ -288,3 +288,8 @@
 .c2a-gallery-originals .c2a-button{padding:4px 9px;font-size:11px}
 .c2a-gallery-originals-done{color:var(--success)}
 .c2a-gallery-originals-error{color:var(--danger)}
+.c2a-gallery-sources{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.c2a-gallery-source{padding:5px 10px;font-size:11px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--muted);cursor:pointer}
+.c2a-gallery-source.selected{border-color:var(--accent);color:var(--accent);background:var(--surface-muted)}
+.c2a-gallery-source:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.c2a-gallery-badge{align-self:flex-start;padding:1px 7px;border-radius:999px;border:1px solid var(--warning-line);background:var(--warning-bg);color:var(--warning);font-size:10px}

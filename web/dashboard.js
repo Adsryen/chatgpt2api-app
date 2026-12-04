@@ -295,6 +295,7 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
     const [taskFileErrors,setTaskFileErrors]=useState({});
     const [historyBusy,setHistoryBusy]=useState('');
     const [gallery,setGallery]=useState({items:[],page:1,pageSize:12,total:0,pageCount:1,loading:false,error:'',message:'',storage:{},scopeNote:''});
+    const [gallerySource,setGallerySource]=useState('all');
     const [galleryDetail,setGalleryDetail]=useState({id:'',item:null,loading:false,error:''});
     const [galleryCleanup,setGalleryCleanup]=useState(null);
     const [galleryZoom,setGalleryZoom]=useState('');
@@ -372,6 +373,7 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
       mainRef.current?.querySelector('.c2a-account-tablewrap')?.scrollTo({top:0});
     }
     function changeTab(next){continuationRevision.current++;galleryListRevision.current++;closeGalleryDetail();setGalleryCleanup(null);setGalleryZoom('');setAccountDialog('');closeHistoryDetail();setTab(next)}
+    function changeGallerySource(next){setGallerySource(next);setGallery(x=>({...x,page:1}))}
     function openAccountDialog(next){setAccountDialog(next)}
     function closeAccountDialog(){setAccountDialog('')}
     function reload(){setHealth(x=>({...x,loading:true}));setRefreshTick(x=>x+1)}
@@ -434,7 +436,7 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
       void loadGallery();
       void loadOriginals();
       return()=>{galleryListRevision.current++};
-    },[tab,gallery.page]);
+    },[tab,gallery.page,gallerySource]);
     useEffect(()=>{
       const tracked=[imageResult.loading&&imageResult.taskId?['image',imageResult.taskId]:null,credentialTaskId?['authorize',credentialTaskId]:null,quotaTaskId?['quota',quotaTaskId]:null,reloginTaskId?['relogin',reloginTaskId]:null].filter(Boolean);
       if(!tracked.length)return;
@@ -631,7 +633,7 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
       const revision=++galleryListRevision.current;
       setGallery(x=>({...x,loading:true,error:''}));
       try{
-        const result=await upstream(`/local/gallery?page=${gallery.page}&pageSize=${gallery.pageSize}`,{timeoutMs:30000});
+        const result=await upstream(`/local/gallery?page=${gallery.page}&pageSize=${gallery.pageSize}&source=${gallerySource}`,{timeoutMs:30000});
         if(revision!==galleryListRevision.current)return;
         const items=Array.isArray(result.items)?result.items:[];
         setGallery(x=>({...x,...result,items,loading:false,error:''}));
@@ -1697,12 +1699,17 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
             originals.error?h('span',{className:'c2a-gallery-originals-error',role:'alert'},originals.error):null,
             originals.total?h(Btn,{danger:true,onClick:()=>setOriginals(x=>({...x,confirm:true})),disabled:originals.busy},'清理原图'):null
           ),
+          h('div',{className:'c2a-gallery-sources',role:'group','aria-label':'构建物来源'},
+            ...[['all','全部'],['image','管理页生成'],['api','接口生成']].map(([value,label])=>
+              h('button',{key:value,type:'button',className:'c2a-gallery-source'+(gallerySource===value?' selected':''),'aria-pressed':gallerySource===value,onClick:()=>changeGallerySource(value)},label))
+          ),
           gallery.items.length?h('div',{className:'c2a-gallery-grid'},...gallery.items.map(item=>h('figure',{key:item.id,className:'c2a-gallery-card'},
             h('button',{type:'button',className:'c2a-gallery-thumb',disabled:!taskFileUrls[item.id]||!!taskFileErrors[item.id],'aria-label':`放大查看：${item.prompt||item.id}`,title:item.prompt||'',onClick:()=>setGalleryZoom(item.id)},
               taskFileUrls[item.id]&&!taskFileErrors[item.id]?h('img',{src:taskFileUrls[item.id],alt:item.prompt||'构建物',loading:'lazy',onError:()=>setTaskFileErrors(x=>({...x,[item.id]:'图片无法解码，文件可能已损坏'}))}):
               h('div',{className:'c2a-task-file-placeholder',role:taskFileErrors[item.id]?'alert':'status'},taskFileErrors[item.id]||(item.availability==='available'?'正在读取图片…':'图片已缺失'))
             ),
             h('figcaption',null,
+              item.taskType==='api_request'?h('span',{className:'c2a-gallery-badge'},'接口生成'):null,
               h('p',{className:'c2a-gallery-prompt',title:item.prompt||''},item.prompt||'未记录提示词'),
               h('p',{className:'c2a-gallery-meta'},`${formatKeyDate(item.createdAt)} · ${fileBytes(item.size)}${item.orphan?' · 原任务已移除':''}`),
               h('div',{className:'c2a-gallery-actions'},

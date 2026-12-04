@@ -822,15 +822,16 @@ test('gallery pagination discards a stale page response',async()=>{
     if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
   });
   clickButton(ui,'图廊');
-  const effect=ui.effects().find(entry=>entry.deps?.length===2&&entry.deps[0]==='gallery'&&entry.deps[1]===1);
+  const effect=ui.effects().find(entry=>entry.deps?.[0]==='gallery'&&entry.deps[1]===1);
   assert.ok(effect,'switching to the gallery loads the first page from an effect');
   const cleanup=effect.fn();await flushPanel();
   assert.match(ui.text(ui.render()),/第一页/);
   assert.equal(pending.length,0);
   cleanup();
   clickButton(ui,'下一页');await flushPanel();
-  const second=ui.effects().filter(entry=>entry.deps?.length===2&&entry.deps[0]==='gallery').at(-1);
-  assert.equal(second.deps[1],2,'the page change re-runs the gallery effect');
+  const galleryEffects=ui.effects().filter(entry=>entry.deps?.[0]==='gallery');
+  const second=galleryEffects.find(entry=>entry.deps[1]===2);
+  assert.ok(second,`the page change re-runs the gallery effect: ${JSON.stringify(galleryEffects.map(e=>e.deps))}`);
   const secondCleanup=second.fn();await flushPanel();
   assert.match(ui.text(ui.render()),/第二页/);
   assert.doesNotMatch(ui.text(ui.render()),/第一页/);
@@ -846,7 +847,7 @@ test('a failed cleanup preview reports the reason and offers no confirmation',as
     if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
   });
   clickButton(ui,'图廊');
-  const effect=ui.effects().find(entry=>entry.deps?.length===2&&entry.deps[0]==='gallery'&&entry.deps[1]===1);
+  const effect=ui.effects().find(entry=>entry.deps?.[0]==='gallery'&&entry.deps[1]===1);
   const cleanup=effect.fn();await flushPanel();
   clickButton(ui,'查看构建物');await flushPanel();
   await findButton(ui,'清理此文件',dialog(ui)).props.onClick();await flushPanel();
@@ -863,7 +864,7 @@ test('a gallery thumbnail opens a full-size preview of the build',async()=>{
     if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
   });
   clickButton(ui,'图廊');
-  const effect=ui.effects().find(entry=>entry.deps?.length===2&&entry.deps[0]==='gallery'&&entry.deps[1]===1);
+  const effect=ui.effects().find(entry=>entry.deps?.[0]==='gallery'&&entry.deps[1]===1);
   const cleanup=effect.fn();await flushPanel();
   const zoom=ui.find(ui.render(),node=>node?.type==='button'&&/放大查看/.test(node.props?.['aria-label']||''));
   assert.ok(zoom,'the thumbnail is a zoom control');
@@ -891,7 +892,7 @@ test('gallery reports upstream originals and cleans them after confirmation',asy
     if(request.path==='/local/upstream-images/delete'){assert.equal(request.body.all,true);remaining={total:0,bytes:0};return {removed:6,bytes:12896778};}
   });
   clickButton(ui,'图廊');
-  const effect=ui.effects().find(entry=>entry.deps?.length===2&&entry.deps[0]==='gallery'&&entry.deps[1]===1);
+  const effect=ui.effects().find(entry=>entry.deps?.[0]==='gallery'&&entry.deps[1]===1);
   const cleanup=effect.fn();await flushPanel();await flushPanel();
   assert.match(ui.text(ui.render()),/服务器原图 6 张/);
   assert.match(ui.text(ui.render()),/12\.30 MB/);
@@ -917,7 +918,7 @@ test('gallery cards clean a file without opening its detail dialog',async()=>{
     if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
   });
   clickButton(ui,'图廊');
-  const effect=ui.effects().find(entry=>entry.deps?.length===2&&entry.deps[0]==='gallery'&&entry.deps[1]===1);
+  const effect=ui.effects().find(entry=>entry.deps?.[0]==='gallery'&&entry.deps[1]===1);
   const cleanup=effect.fn();await flushPanel();
   // A protected card states why it cannot be cleaned and stays disabled.
   const cards=ui.flatten(ui.render()).filter(node=>node?.props?.className==='c2a-gallery-card');
@@ -1434,4 +1435,38 @@ test('proxy and quota controls remain available in a dialog with generic guidanc
   const source=fs.readFileSync(new URL('../src/client/dashboard.js',import.meta.url),'utf8');
   assert.match(source,/pool\.items\.every\(/);
   assert.doesNotMatch(source,/DeepSeek|deepseek|priceai/);
+});
+
+test('gallery labels API builds and filters by their source',async()=>{
+  const managed={id:OUTPUT_FILE_ID,name:'a.png',role:'result',mimeType:'image/png',size:68,prompt:'管理页生成',params:{model:'gpt-image-2'},referenceFiles:[],availability:'available',canDelete:true,canReuse:true,taskType:'image'};
+  const api={id:INPUT_FILE_ID,name:'b.png',role:'result',mimeType:'image/png',size:68,prompt:'接口生成',params:{model:'gpt-image-2'},referenceFiles:[],availability:'available',canDelete:true,canReuse:true,taskType:'api_request'};
+  const seen=[];
+  const {ui}=taskPanel(request=>{
+    if(request.path.startsWith('/local/gallery?')){
+      seen.push(request.path);
+      const onlyApi=request.path.includes('source=api');
+      const onlyImage=request.path.includes('source=image');
+      const items=onlyApi?[api]:onlyImage?[managed]:[managed,api];
+      return {items,total:items.length,page:1,pageSize:12,pageCount:1,storage:{managedBytes:136,fileCount:2,missingCount:0},scopeNote:'仅清理副本'};
+    }
+    if(request.path==='/local/upstream-images')return {items:[],total:0,bytes:0};
+    if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
+  });
+  clickButton(ui,'图廊');
+  let effect=ui.effects().filter(entry=>entry.deps?.length===3&&entry.deps[0]==='gallery').at(-1);
+  let cleanup=effect.fn();await flushPanel();
+  const tree=ui.render();
+  assert.match(ui.text(tree),/接口生成/,'API builds carry a badge');
+  assert.ok(ui.find(tree,node=>node?.props?.['aria-pressed']===true&&ui.text(node)==='全部'),'the default filter is 全部');
+  cleanup();
+  clickButton(ui,'接口生成');
+  effect=ui.effects().filter(entry=>entry.deps?.length===3&&entry.deps[0]==='gallery').at(-1);
+  assert.equal(effect.deps[2],'api','changing the source reloads the gallery');
+  cleanup=effect.fn();await flushPanel();
+  assert.ok(seen.some(path=>path.includes('source=api')));
+  const cards=ui.flatten(ui.render()).filter(node=>node?.props?.className==='c2a-gallery-card').map(node=>ui.text(node));
+  assert.equal(cards.length,1);
+  assert.match(cards[0],/接口生成/);
+  assert.doesNotMatch(cards[0],/管理页生成/,'the managed build is filtered out');
+  cleanup();
 });

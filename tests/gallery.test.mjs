@@ -205,3 +205,25 @@ test('cleaned entries leave the list while externally missing files stay visible
   assert.equal(missing.total,1);
   assert.equal(missing.items[0].availability,'missing');
 });
+
+test('gallery filters builds by how they were generated',async t=>{
+  const {history,call}=fixture(t);
+  await generated(history,{references:false});
+  const apiId=randomUUID();
+  const params={prompt:'接口生成的图',model:'gpt-image-2'};
+  fs.writeFileSync(path.join(history.root,'task-files',apiId+'.png'),PNG);
+  fs.mkdirSync(path.join(history.root,'api-request-history'),{recursive:true});
+  fs.writeFileSync(path.join(history.root,'api-request-history',apiId+'.json'),JSON.stringify({
+    id:apiId,type:'api_request',summary:'接口请求',status:'succeeded',createdAt:new Date().toISOString(),
+    params:{method:'POST',path:'/v1/images/generations',...params},
+    files:[{id:apiId,mimeType:'image/png',size:PNG.length,role:'result'}],
+  }));
+  const all=await call('/local/gallery');
+  assert.equal(all.total,2);
+  const api=await call('/local/gallery?source=api');
+  assert.equal(api.total,1);assert.equal(api.items[0].id,apiId);
+  assert.equal(api.items[0].taskType,'api_request');
+  const managed=await call('/local/gallery?source=image');
+  assert.equal(managed.total,1);assert.notEqual(managed.items[0].id,apiId);
+  await assert.rejects(call('/local/gallery?source=other'),e=>e.status===400);
+});
