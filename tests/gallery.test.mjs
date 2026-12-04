@@ -186,3 +186,22 @@ test('upstream originals are listed and removed through the management bridge',a
   assert.equal(deleteCall.method,'POST');
   assert.deepEqual(JSON.parse(deleteCall.body).paths,['2026/12/04/a.png','2026/12/04/b.png']);
 });
+
+test('cleaned entries leave the list while externally missing files stay visible',async t=>{
+  const {root,history,call}=fixture(t);
+  const one=await generated(history,{references:false});
+  const two=await generated(history,{references:false});
+  assert.equal((await call('/local/gallery')).total,2);
+  const preview=await call('/local/gallery/delete-preview','POST',{ids:[one.output.id]});
+  await call('/local/gallery/delete','POST',{ids:[one.output.id],confirmationToken:preview.confirmationToken});
+  const after=await call('/local/gallery');
+  assert.equal(after.total,1);
+  assert.equal(after.items[0].id,two.output.id);
+  assert.equal(after.storage.missingCount,0,'a cleaned file is not reported as missing');
+  assert.equal((await call('/local/gallery/'+one.output.id)).item.availability,'deleted');
+  // A file removed outside the app stays listed so the card can explain and recover.
+  fs.unlinkSync(path.join(root,'task-files',two.output.id+'.png'));
+  const missing=await call('/local/gallery');
+  assert.equal(missing.total,1);
+  assert.equal(missing.items[0].availability,'missing');
+});
