@@ -76,4 +76,34 @@ input[type="file"] { padding: 7px; font-size: 12px; }
 .g-history figure { margin: 0; }
 .g-history img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
 .g-history figcaption { font-size: 11px; color: var(--muted); margin-top: 4px; }
-.g-empty { color: var(--muted); font-size: 12px; }
+.g-empty { color: var(--muted); font-size: 12px; }.g-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 8px; }
+.g-file { position: relative; margin: 0; }
+.g-file img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.g-file button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, .55);
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+@media (max-width: 560px) {
+  .g-wrap { padding: 20px 14px 44px; }
+  .g-head h1 { font-size: 21px; }
+  .g-card { padding: 14px; border-radius: 10px; }
+  textarea, select, input[type="file"] { font-size: 16px; }
+  .g-row { gap: 10px; }
+  .g-field { flex: 1 1 100%; }
+  .g-actions { flex-direction: column; align-items: stretch; gap: 10px; }
+  .g-actions .g-btn { width: 100%; padding: 12px 16px; }
+  .g-quota { text-align: center; }
+  .g-files { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .g-history { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .g-file button { width: 30px; height: 30px; font-size: 16px; }
+}

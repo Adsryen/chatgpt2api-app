@@ -1,5 +1,6 @@
 /* Guest console: quota-bound generation with a device-local history. */
 import {estimateSeconds, formatDuration, waitText} from '/guest-wait.js';
+import {MAX_IMAGES, MAX_IMAGE_BYTES, fileKey, mergeSelection, remainingSlots, summaryText} from '/guest-files.js';
 // Old bookmarks pointed at / with a login token in the hash; keep them working
 // by handing the token to the admin entry instead of silently dropping it.
 if (/^#token=/.test(location.hash)) location.replace('/admin' + location.hash);
@@ -22,6 +23,10 @@ const resultCard = $('result-card');
 const resultEl = $('result');
 const historyEl = $('history');
 const clearEl = $('clear');
+const filesEl = $('files');
+const filesNote = $('files-note');
+const previews = new Map();
+let selection = [];
 
 let busy = false;
 let ticker = null;
@@ -128,13 +133,58 @@ async function request(url, options = {}) {
 async function readImageFile(file) {
   if (!file) return '';
   if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('参考图片仅支持 PNG、JPEG、WebP');
-  if (file.size > 6 * 1024 * 1024) throw new Error('参考图片不能超过 6MB');
+  if (file.size > MAX_IMAGE_BYTES) throw new Error('每张参考图片不能超过 6MB');
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('读取图片失败'));
     reader.onload = () => resolve(String(reader.result || ''));
     reader.readAsDataURL(file);
   });
+}
+
+function previewFor(file) {
+  const key = fileKey(file);
+  if (!previews.has(key)) previews.set(key, URL.createObjectURL(file));
+  return previews.get(key);
+}
+
+function releasePreview(file) {
+  const key = fileKey(file);
+  const url = previews.get(key);
+  if (url) URL.revokeObjectURL(url);
+  previews.delete(key);
+}
+
+function renderSelection() {
+  filesEl.replaceChildren();
+  selection.forEach((file, index) => {
+    const figure = document.createElement('figure');
+    figure.className = 'g-file';
+    const img = document.createElement('img');
+    img.src = previewFor(file);
+    img.alt = `参考图 ${index + 1}`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `移除第 ${index + 1} 张参考图`);
+    remove.addEventListener('click', () => {
+      releasePreview(file);
+      selection = selection.filter(item => fileKey(item) !== fileKey(file));
+      renderSelection();
+    });
+    figure.append(img, remove);
+    filesEl.append(figure);
+  });
+  const slots = remainingSlots(selection, MAX_IMAGES);
+  filesNote.textContent = slots ? `${summaryText(selection)}；还可添加 ${slots} 张` : `${summaryText(selection)}；已达上限`;
+}
+
+function addFiles(list) {
+  const {files, errors} = mergeSelection(selection, list);
+  selection = files;
+  renderSelection();
+  if (errors.length) showMessage(errors.join('；'));
+  else showMessage('');
 }
 
 function renderResult(task) {
@@ -196,7 +246,11 @@ async function generate() {
   try {
     const prompt = promptEl.value.trim();
     if (!prompt) throw new Error('请填写提示词');
-    const image = await readImageFile(imageEl.files && imageEl.files[0]);
+    const images = [];
+    for (const file of selection) {
+      const data = await readImageFile(file);
+      if (data) images.push(data);
+    }
     resultCard.hidden = false;
     resultEl.replaceChildren();
     const note = document.createElement('p');
@@ -204,7 +258,7 @@ async function generate() {
     note.textContent = '正在提交…';
     resultEl.append(note);
     const body = {prompt, model: modelEl.value, size: sizeEl.value};
-    if (image) body.image = image;
+    if (images.length) body.images = images;
     const reply = await request('/guest-api/generate', {method: 'POST', body: JSON.stringify(body)});
     setQuota(reply.quota);
     rememberTask(reply.taskId);
@@ -272,6 +326,10 @@ async function refreshQuota() {
 }
 
 generateEl.addEventListener('click', generate);
+imageEl.addEventListener('change', () => {
+  addFiles(Array.from(imageEl.files || []));
+  imageEl.value = '';
+});
 clearEl.addEventListener('click', () => {
   saveLocalTasks([]);
   renderHistory();
@@ -293,6 +351,7 @@ async function resumePending() {
   }
 }
 
+renderSelection();
 refreshQuota();
 renderHistory();
 resumePending();

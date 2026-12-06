@@ -38,8 +38,10 @@
           </label>
         </div>
 
-        <label class="g-label" for="image">参考图片（可选，PNG/JPEG/WebP，最大 6MB）</label>
-        <input id="image" type="file" accept="image/png,image/jpeg,image/webp">
+        <label class="g-label" for="image">参考图片（可选，最多 4 张，PNG/JPEG/WebP，每张 6MB）</label>
+        <input id="image" type="file" accept="image/png,image/jpeg,image/webp" multiple>
+        <p id="files-note" class="g-hint">未选择参考图片，将直接按提示词生成</p>
+        <div id="files" class="g-files"></div>
 
         <div class="g-row g-actions">
           <button id="generate" type="button" class="g-btn g-primary">生成一张图片</button>

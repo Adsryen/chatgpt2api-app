@@ -156,3 +156,34 @@ test('a reverse proxy listed in C2A_TRUSTED_PROXIES may report the visitor addre
   assert.equal(clientIp(req, new Set()), '47.108.14.123', 'an unlisted peer cannot choose its bucket');
   assert.equal(clientIp(req, new Set(['47.108.14.123'])), '198.51.100.42');
 });
+
+test('guest reference images are capped by count and total size',async t=>{
+  const root = tmpRoot(t);
+  const access = new GuestAccess({root, secret:'s', limit:9});
+  const sent = [];
+  const execute = async payload => { sent.push(payload.body.params); return {task:{id:'55555555-5555-4555-8555-555555555555'}}; };
+  const handle = createGuestRoute({execute, history:{get(){throw new Error('x')}}, access});
+  const png = bytes => 'data:image/png;base64,' + Buffer.alloc(bytes, 1).toString('base64');
+
+  const ok = fakeRes();
+  await handle(fakeReq({body: JSON.stringify({prompt:'两张参考', images:[png(1024), png(2048)]})}), ok, new URL('http://x/guest-api/generate'));
+  assert.equal(ok.status, 200);
+  assert.equal(sent[0].images.length, 2);
+  assert.equal(sent[0].images[0].mime_type, 'image/png');
+
+  const legacy = fakeRes();
+  await handle(fakeReq({body: JSON.stringify({prompt:'单张', image:png(512)})}), legacy, new URL('http://x/guest-api/generate'));
+  assert.equal(legacy.status, 200);
+  assert.equal(sent[1].images.length, 1, 'the single-image form keeps working');
+
+  const tooMany = fakeRes();
+  await handle(fakeReq({body: JSON.stringify({prompt:'五张', images:[png(10), png(10), png(10), png(10), png(10)]})}), tooMany, new URL('http://x/guest-api/generate'));
+  assert.equal(tooMany.status, 400);
+  assert.match(tooMany.payload.error, /最多支持 4 张/);
+
+  const tooBig = fakeRes();
+  await handle(fakeReq({body: JSON.stringify({prompt:'总量超限', images:[png(5*1024*1024), png(5*1024*1024), png(3*1024*1024)]})}), tooBig, new URL('http://x/guest-api/generate'));
+  assert.equal(tooBig.status, 413);
+  assert.match(tooBig.payload.error, /12MB/);
+  assert.equal(sent.length, 2, 'rejected selections never reach the queue');
+});
