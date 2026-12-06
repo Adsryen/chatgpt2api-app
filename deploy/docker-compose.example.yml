@@ -15,6 +15,10 @@ services:
       # Public origin the browser reports after TLS termination.
       C2A_PUBLIC_ORIGIN: "https://gpt2image.example.com"
       C2A_COOKIE_SECURE: "1"
+      # Anonymous trial page at /guest; one image per call, per-address daily cap.
+      C2A_GUEST_DAILY_LIMIT: "10"
+      # The reverse proxy that reports the visitor address via X-Real-IP.
+      # C2A_TRUSTED_PROXIES: "203.0.113.10"
       # Pins the management token so a restart does not invalidate the bookmark.
       # Unset keeps a random per-launch token printed in the container log.
       # C2A_ADMIN_TOKEN: "change-me-please"

@@ -20,6 +20,9 @@ async function fixture(t, {adminFetch, sessionToken} = {}) {
     'dashboard.js':'export const dashboard = true;',
     'dashboard.css':'body { margin: 0; }',
     'logo.svg':'<svg xmlns="http://www.w3.org/2000/svg"><title>ChatGPT2API</title></svg>',
+    'guest.html':'<!doctype html><title>Guest</title><script type="module" src="/guest.js"></script>',
+    'guest.js':'export const guest = true;',
+    'guest.css':'body { margin: 0; }',
     'private.svg':'<svg xmlns="http://www.w3.org/2000/svg"><title>Private</title></svg>',
     'vendor/preact.mjs':'export const preact = true;',
     '.env':'PRIVATE_WEB_FILE=never-publish',
@@ -39,7 +42,8 @@ async function fixture(t, {adminFetch, sessionToken} = {}) {
     return adminFetch ? adminFetch(request) : Response.json({items:[{ref:'redacted-account-reference',email:'test@example.com'}]});
   }};
   const sharedFiles=new Map();
-  Object.assign(adminRoute,{taskHistory:{file(id){const entry=sharedFiles.get(id);if(!entry){const error=new Error('图片不存在');error.status=404;throw error}return entry;}}});
+  const executed=[];
+  Object.assign(adminRoute,{execute:async payload=>{executed.push(payload);return {task:{id:'44444444-4444-4444-8444-444444444444'}}},taskHistory:{file(id){const entry=sharedFiles.get(id);if(!entry){const error=new Error('图片不存在');error.status=404;throw error}return entry;},get(id){if(!String(id).startsWith('4444'))throw new Error('任务不存在');return {id,type:'image',status:'succeeded',createdAt:new Date().toISOString(),files:[{id:'22222222-2222-4222-8222-222222222222',mimeType:'image/png',size:10,role:'result'}]};}}});
   const app = createStandaloneServer({manager,secret:SECRET,webPort:0,webRoot,adminRoute,...(sessionToken?{sessionToken}:{})});
   let address;
   try { address = await app.listen(); } catch (error) { fs.rmSync(root,{recursive:true,force:true}); throw error; }
@@ -61,7 +65,7 @@ async function fixture(t, {adminFetch, sessionToken} = {}) {
     assert.ok(setCookie);
     return {cookie:setCookie.split(';')[0],setCookie,response};
   }
-  return {app,url,token,manager,requests,request,login,root,webRoot,sharedFiles,get starts(){return starts;}};
+  return {app,url,token,manager,requests,request,login,root,webRoot,sharedFiles,executed,get starts(){return starts;}};
 }
 
 function rawRequest(url, {pathname='/',method='GET',headers={},body}={}) {
@@ -326,4 +330,41 @@ test('the admin route exposes the task history that public links resolve through
   const route = createAdminRoute({_adminKey:'route-secret', baseUrl:'http://127.0.0.1:38650', manager:{paths:{root}}}, {secret:'route-secret'});
   assert.ok(route.taskHistory, 'the standalone server needs this to serve /f/ links');
   assert.equal(typeof route.taskHistory.file, 'function');
+});
+
+test('guests can generate and see only their own tasks',async t=>{
+  const previous = process.env.C2A_GUEST_DAILY_LIMIT;
+  process.env.C2A_GUEST_DAILY_LIMIT = '2';
+  t.after(()=>{ if (previous === undefined) delete process.env.C2A_GUEST_DAILY_LIMIT; else process.env.C2A_GUEST_DAILY_LIMIT = previous; });
+  const f = await fixture(t);
+  const page = await f.request('/guest');
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Guest/);
+  assert.equal((await f.request('/guest.js')).status, 200);
+
+  const quota = await f.request('/guest-api/quota', {headers:{'X-Real-IP':'198.51.100.4'}});
+  assert.equal(quota.status, 200);
+  assert.equal((await quota.json()).quota.limit, 2);
+
+  const first = await f.request('/guest-api/generate', {method:'POST', headers:{'X-Real-IP':'198.51.100.4'}, body:{prompt:'一只猫'}});
+  assert.equal(first.status, 200);
+  const taskId = (await first.json()).taskId;
+  assert.equal(f.executed.length, 1);
+  assert.equal(f.executed[0].path, '/local/tasks');
+  assert.equal(f.executed[0].body.params.prompt, '一只猫');
+
+  const mine = await f.request('/guest-api/tasks/' + taskId, {headers:{'X-Real-IP':'198.51.100.4'}});
+  assert.equal(mine.status, 200);
+  const stranger = await f.request('/guest-api/tasks/' + taskId, {headers:{'X-Real-IP':'198.51.100.5'}});
+  assert.equal(stranger.status, 404);
+
+  // The third attempt hits the daily cap and never reaches the task queue.
+  await f.request('/guest-api/generate', {method:'POST', headers:{'X-Real-IP':'198.51.100.4'}, body:{prompt:'第二次'}});
+  const blocked = await f.request('/guest-api/generate', {method:'POST', headers:{'X-Real-IP':'198.51.100.4'}, body:{prompt:'第三次'}});
+  assert.equal(blocked.status, 429);
+  assert.equal(f.executed.length, 2);
+
+  // Guest access never unlocks the management surface.
+  assert.equal((await f.request('/api/runtime')).status, 401);
+  assert.equal((await f.request(ADMIN_ROUTE, {method:'POST', body:{path:'/local/gallery'}})).status, 401);
 });
