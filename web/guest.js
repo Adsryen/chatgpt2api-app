@@ -1,4 +1,8 @@
 /* Guest console: quota-bound generation with a device-local history. */
+// Old bookmarks pointed at / with a login token in the hash; keep them working
+// by handing the token to the admin entry instead of silently dropping it.
+if (/^#token=/.test(location.hash)) location.replace('/admin' + location.hash);
+
 const STORAGE_KEY = 'c2a_guest_tasks_v1';
 const POLL_MS = 2000;
 const POLL_LIMIT = 150;

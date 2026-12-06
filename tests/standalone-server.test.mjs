@@ -368,3 +368,19 @@ test('guests can generate and see only their own tasks',async t=>{
   assert.equal((await f.request('/api/runtime')).status, 401);
   assert.equal((await f.request(ADMIN_ROUTE, {method:'POST', body:{path:'/local/gallery'}})).status, 401);
 });
+
+test('the public root is the guest console and /admin keeps the token entry',async t=>{
+  const f = await fixture(t);
+  const root = await f.request('/');
+  assert.equal(root.status, 200);
+  assert.match(await root.text(), /Guest/, 'the bare domain serves the guest page');
+  const alias = await f.request('/index.html');
+  assert.match(await alias.text(), /Guest/, 'the index alias does not expose the panel');
+  const admin = await f.request('/admin');
+  assert.equal(admin.status, 200);
+  const body = await admin.text();
+  assert.match(body, /Independent dashboard/, '/admin serves the management shell');
+  assert.ok(!body.includes(f.token), 'the admin page never embeds the session token');
+  // The management shell still requires a session for its API.
+  assert.equal((await f.request('/api/runtime')).status, 401);
+});
