@@ -334,3 +334,57 @@ test('the admin route exposes the task history that public links resolve through
   assert.equal(typeof route.taskHistory.file, 'function');
 });
 
+test('guests can generate and see only their own tasks',async t=>{
+  const previous = process.env.C2A_GUEST_DAILY_LIMIT;
+  process.env.C2A_GUEST_DAILY_LIMIT = '2';
+  t.after(()=>{ if (previous === undefined) delete process.env.C2A_GUEST_DAILY_LIMIT; else process.env.C2A_GUEST_DAILY_LIMIT = previous; });
+  const f = await fixture(t);
+  const page = await f.request('/guest');
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Guest/);
+  assert.equal((await f.request('/guest.js')).status, 200);
+  assert.equal((await f.request('/guest-wait.js')).status, 200, 'the wait-time helper is served');
+  assert.equal((await f.request('/guest-files.js')).status, 200, 'the upload helper is served');
+
+  const quota = await f.request('/guest-api/quota', {headers:{'X-Real-IP':'198.51.100.4'}});
+  assert.equal(quota.status, 200);
+  assert.equal((await quota.json()).quota.limit, 2);
+
+  const first = await f.request('/guest-api/generate', {method:'POST', headers:{'X-Real-IP':'198.51.100.4'}, body:{prompt:'一只猫'}});
+  assert.equal(first.status, 200);
+  const taskId = (await first.json()).taskId;
+  assert.equal(f.executed.length, 1);
+  assert.equal(f.executed[0].path, '/local/tasks');
+  assert.equal(f.executed[0].body.params.prompt, '一只猫');
+
+  const mine = await f.request('/guest-api/tasks/' + taskId, {headers:{'X-Real-IP':'198.51.100.4'}});
+  assert.equal(mine.status, 200);
+  const stranger = await f.request('/guest-api/tasks/' + taskId, {headers:{'X-Real-IP':'198.51.100.5'}});
+  assert.equal(stranger.status, 404);
+
+  // The third attempt hits the daily cap and never reaches the task queue.
+  await f.request('/guest-api/generate', {method:'POST', headers:{'X-Real-IP':'198.51.100.4'}, body:{prompt:'第二次'}});
+  const blocked = await f.request('/guest-api/generate', {method:'POST', headers:{'X-Real-IP':'198.51.100.4'}, body:{prompt:'第三次'}});
+  assert.equal(blocked.status, 429);
+  assert.equal(f.executed.length, 2);
+
+  // Guest access never unlocks the management surface.
+  assert.equal((await f.request('/api/runtime')).status, 401);
+  assert.equal((await f.request(ADMIN_ROUTE, {method:'POST', body:{path:'/local/gallery'}})).status, 401);
+});
+
+test('the public root is the guest console and /admin keeps the token entry',async t=>{
+  const f = await fixture(t);
+  const root = await f.request('/');
+  assert.equal(root.status, 200);
+  assert.match(await root.text(), /Guest/, 'the bare domain serves the guest page');
+  const alias = await f.request('/index.html');
+  assert.match(await alias.text(), /Guest/, 'the index alias does not expose the panel');
+  const admin = await f.request('/admin');
+  assert.equal(admin.status, 200);
+  const body = await admin.text();
+  assert.match(body, /Independent dashboard/, '/admin serves the management shell');
+  assert.ok(!body.includes(f.token), 'the admin page never embeds the session token');
+  // The management shell still requires a session for its API.
+  assert.equal((await f.request('/api/runtime')).status, 401);
+});
