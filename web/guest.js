@@ -25,6 +25,9 @@ const historyEl = $('history');
 const clearEl = $('clear');
 const filesEl = $('files');
 const filesNote = $('files-note');
+const detailEl = $('detail');
+const detailBody = $('detail-body');
+const detailClose = $('detail-close');
 const previews = new Map();
 let selection = [];
 
@@ -187,6 +190,99 @@ function addFiles(list) {
   else showMessage('');
 }
 
+function openDetail() {
+  if (!detailEl) return;
+  if (typeof detailEl.showModal === 'function') {
+    if (!detailEl.open) detailEl.showModal();
+  } else {
+    detailEl.setAttribute('open', '');
+  }
+}
+
+function closeDetail() {
+  if (!detailEl) return;
+  if (typeof detailEl.close === 'function' && detailEl.open) detailEl.close();
+  else detailEl.removeAttribute('open');
+}
+
+function block(title, ...children) {
+  const section = document.createElement('section');
+  section.className = 'g-detail-block';
+  const heading = document.createElement('h3');
+  heading.textContent = title;
+  section.append(heading, ...children);
+  return section;
+}
+
+function renderDetail(task) {
+  detailBody.replaceChildren();
+  const prompt = document.createElement('p');
+  prompt.className = 'g-detail-prompt';
+  prompt.textContent = task.prompt || '未记录提示词';
+  detailBody.append(block('提示词', prompt));
+
+  if (task.references && task.references.length) {
+    const grid = document.createElement('div');
+    grid.className = 'g-detail-refs';
+    task.references.forEach((file, index) => {
+      const link = document.createElement('a');
+      link.href = file.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const img = document.createElement('img');
+      img.src = file.url;
+      img.alt = `参考图 ${index + 1}`;
+      link.append(img);
+      grid.append(link);
+    });
+    detailBody.append(block(`参考图片（${task.references.length} 张）`, grid));
+  } else {
+    const none = document.createElement('p');
+    none.className = 'g-detail-meta';
+    none.textContent = '本次没有使用参考图片';
+    detailBody.append(block('参考图片', none));
+  }
+
+  const result = (task.files || [])[0];
+  if (result) {
+    const wrap = document.createElement('div');
+    wrap.className = 'g-detail-result';
+    const img = document.createElement('img');
+    img.src = result.url;
+    img.alt = '生成结果';
+    const link = document.createElement('p');
+    link.className = 'g-detail-meta';
+    const anchor = document.createElement('a');
+    anchor.href = result.url;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.textContent = '在新标签打开原图';
+    link.append(anchor);
+    wrap.append(img, link);
+    detailBody.append(block('生成结果', wrap));
+  } else {
+    const none = document.createElement('p');
+    none.className = 'g-detail-meta';
+    none.textContent = task.status === 'failed' ? '本次没有生成结果' : '结果尚未生成';
+    detailBody.append(block('生成结果', none));
+  }
+
+  const meta = document.createElement('p');
+  meta.className = 'g-detail-meta';
+  meta.textContent = `创建：${new Date(task.createdAt).toLocaleString()}${task.finishedAt ? ` · 完成：${new Date(task.finishedAt).toLocaleString()}` : ''}`;
+  detailBody.append(meta);
+}
+
+async function showDetail(taskId) {
+  try {
+    const task = await request(`/guest-api/tasks/${taskId}`);
+    renderDetail(task);
+    openDetail();
+  } catch (error) {
+    showMessage(error.message);
+  }
+}
+
 function renderResult(task) {
   const file = (task.files || [])[0];
   resultCard.hidden = false;
@@ -295,6 +391,9 @@ async function renderHistory() {
       const file = (task.files || [])[0];
       if (!file) continue;
       const figure = document.createElement('figure');
+      figure.tabIndex = 0;
+      figure.setAttribute('role', 'button');
+      figure.setAttribute('aria-label', `查看详情：${new Date(task.createdAt).toLocaleString()}`);
       const img = document.createElement('img');
       img.src = file.url;
       img.alt = '历史生成结果';
@@ -302,6 +401,13 @@ async function renderHistory() {
       const caption = document.createElement('figcaption');
       caption.textContent = new Date(task.createdAt).toLocaleString();
       figure.append(img, caption);
+      figure.addEventListener('click', () => showDetail(id));
+      figure.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          showDetail(id);
+        }
+      });
       cards.push(figure);
     } catch (error) {
       if (error.message.includes('任务不存在')) forgetTask(id);
@@ -329,6 +435,10 @@ generateEl.addEventListener('click', generate);
 imageEl.addEventListener('change', () => {
   addFiles(Array.from(imageEl.files || []));
   imageEl.value = '';
+});
+detailClose.addEventListener('click', closeDetail);
+detailEl.addEventListener('click', event => {
+  if (event.target === detailEl) closeDetail();
 });
 clearEl.addEventListener('click', () => {
   saveLocalTasks([]);

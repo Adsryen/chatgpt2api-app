@@ -76,7 +76,9 @@ test('guest generation is accepted, counted, and only visible to its owner',asyn
     assert.equal(payload.method, 'POST');
     assert.equal(payload.body.type, 'image');
     const id = '11111111-1111-4111-8111-111111111111';
-    tasks.set(id, {id, type:'image', status:'succeeded', createdAt:new Date().toISOString(), files:[{id:'22222222-2222-4222-8222-222222222222', mimeType:'image/png', size:10, role:'result'}]});
+    tasks.set(id, {id, type:'image', status:'succeeded', createdAt:new Date().toISOString(),
+      params:{prompt:'一只猫', referenceFiles:[{id:'33333333-3333-4333-8333-333333333333', mimeType:'image/png', size:5, role:'input'}]},
+      files:[{id:'22222222-2222-4222-8222-222222222222', mimeType:'image/png', size:10, role:'result'}]});
     created.push(payload.body.params);
     return {task:{id}};
   };
@@ -97,6 +99,9 @@ test('guest generation is accepted, counted, and only visible to its owner',asyn
   await handle(fakeReq({peer:'10.0.0.2', headers:{'x-real-ip':'198.51.100.5'}, method:'GET'}), mine, new URL(`http://x/guest-api/tasks/${tasks.keys().next().value}`));
   assert.equal(mine.status, 200);
   assert.equal(mine.payload.files[0].url.startsWith('/f/'), true);
+  assert.equal(mine.payload.prompt, '一只猫', 'the guest can read back its own prompt');
+  assert.equal(mine.payload.references.length, 1);
+  assert.equal(mine.payload.references[0].url, '/f/33333333-3333-4333-8333-333333333333.png');
 
   // A different address cannot enumerate or read it.
   const other = fakeRes();
