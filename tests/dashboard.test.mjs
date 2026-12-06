@@ -743,6 +743,32 @@ test('GIF and oversized results explain why continuation is disabled',async()=>{
   assert.match(ui.text(dialog(ui)),/PNG、JPEG、WebP/);assert.match(ui.text(dialog(ui)),/12MB/);
 });
 
+test('gallery shows provenance and confirms cleanup before deleting actual files',async()=>{
+  const item={id:OUTPUT_FILE_ID,name:'output.png',role:'result',mimeType:'image/png',size:68,prompt:'图廊测试',params:{model:'gpt-image-2',resolution:'2k'},referenceFiles:[{id:INPUT_FILE_ID,role:'input'}],availability:'available',canDelete:true,canReuse:true};
+  let deleted=false;
+  const {ui,requests}=taskPanel(request=>{
+    if(request.path.startsWith('/local/gallery?'))return {items:deleted?[]:[item],total:deleted?0:1,page:1,pageSize:12,pageCount:1,scopeNote:'仅清理 task-files 副本，上游原始图片保留。',storage:{managedBytes:68,fileCount:1,missingCount:0}};
+    if(request.path==='/local/gallery/'+OUTPUT_FILE_ID)return {item};
+    if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
+    if(request.path==='/local/gallery/delete-preview')return {confirmationToken:'preview-token',files:[item],estimatedBytes:68,expiresAt:new Date(Date.now()+60000).toISOString()};
+    if(request.path==='/local/gallery/delete'){assert.equal(request.body.confirmationToken,'preview-token');deleted=true;return {removed:1,removedBytes:68,alreadyMissing:0,skipped:0,failed:0,results:[]}};
+  });
+  clickButton(ui,'图廊');await findButton(ui,'刷新图廊').props.onClick();await flushPanel();
+  assert.match(ui.text(ui.render()),/图廊测试/);assert.match(ui.text(ui.render()),/上游原始图片保留/);
+  clickButton(ui,'查看构建物');await flushPanel();
+  assert.match(ui.text(dialog(ui)),/提示词/);assert.match(ui.text(dialog(ui)),/参考图片/);
+  const linkField=ui.find(dialog(ui),node=>node?.props?.['aria-label']==='图片外链');
+  assert.ok(linkField,'the detail offers a share link');
+  assert.equal(linkField.props.readOnly,true);
+  assert.match(linkField.props.value,new RegExp('/f/'+OUTPUT_FILE_ID+'\\.png$'));
+  assert.match(ui.text(dialog(ui)),/无需登录/);
+  await findButton(ui,'清理此文件',dialog(ui)).props.onClick();await flushPanel();
+  assert.equal(requests.filter(r=>r.path==='/local/gallery/delete').length,0);
+  assert.match(ui.text(dialog(ui)),/68 B/);
+  await findButton(ui,'确认清理文件',dialog(ui)).props.onClick();await flushPanel();
+  assert.equal(requests.filter(r=>r.path==='/local/gallery/delete').length,1);
+  assert.match(ui.text(ui.render()),/已释放 68 B/);
+});
 
 test('the size hint matches the backend ratio table for every tier',async()=>{
   const {resolveImageSize,IMAGE_RATIOS}=await import('../lib/image-options.js');
@@ -787,7 +813,131 @@ test('a size derived from the saved tier is not reused as an explicit override',
   assert.equal(requests.filter(r=>r.method==='POST').length,0);
 });
 
+test('gallery pagination discards a stale page response',async()=>{
+  const pending=[];
+  const item=(id,text)=>({id,name:id+'.png',role:'result',mimeType:'image/png',size:68,prompt:text,params:{model:'gpt-image-2'},referenceFiles:[],availability:'available',canDelete:true,canReuse:true});
+  const {ui}=taskPanel(request=>{
+    if(request.path.startsWith('/local/gallery?page=1'))return {items:[item(OUTPUT_FILE_ID,'第一页')],total:2,page:1,pageSize:12,pageCount:2,storage:{managedBytes:68,fileCount:1,missingCount:0},scopeNote:'仅清理副本'};
+    if(request.path.startsWith('/local/gallery?page=2'))return {items:[item(INPUT_FILE_ID,'第二页')],total:2,page:2,pageSize:12,pageCount:2,storage:{managedBytes:68,fileCount:1,missingCount:0},scopeNote:'仅清理副本'};
+    if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
+  });
+  clickButton(ui,'图廊');
+  const effect=ui.effects().find(entry=>entry.deps?.[0]==='gallery'&&entry.deps[1]===1);
+  assert.ok(effect,'switching to the gallery loads the first page from an effect');
+  const cleanup=effect.fn();await flushPanel();
+  assert.match(ui.text(ui.render()),/第一页/);
+  assert.equal(pending.length,0);
+  cleanup();
+  clickButton(ui,'下一页');await flushPanel();
+  const galleryEffects=ui.effects().filter(entry=>entry.deps?.[0]==='gallery');
+  const second=galleryEffects.find(entry=>entry.deps[1]===2);
+  assert.ok(second,`the page change re-runs the gallery effect: ${JSON.stringify(galleryEffects.map(e=>e.deps))}`);
+  const secondCleanup=second.fn();await flushPanel();
+  assert.match(ui.text(ui.render()),/第二页/);
+  assert.doesNotMatch(ui.text(ui.render()),/第一页/);
+  secondCleanup();
+});
 
+test('a failed cleanup preview reports the reason and offers no confirmation',async()=>{
+  const item={id:OUTPUT_FILE_ID,name:'output.png',role:'result',mimeType:'image/png',size:68,prompt:'清理失败用例',params:{model:'gpt-image-2'},referenceFiles:[],availability:'available',canDelete:true,canReuse:true};
+  const {ui}=taskPanel(request=>{
+    if(request.path.startsWith('/local/gallery?'))return {items:[item],total:1,page:1,pageSize:12,pageCount:1,storage:{managedBytes:68,fileCount:1,missingCount:0},scopeNote:'仅清理副本'};
+    if(request.path==='/local/gallery/'+OUTPUT_FILE_ID)return {item};
+    if(request.path==='/local/gallery/delete-preview')return Response.json({error:'部分图廊图片已移除，请刷新'},{status:404});
+    if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
+  });
+  clickButton(ui,'图廊');
+  const effect=ui.effects().find(entry=>entry.deps?.[0]==='gallery'&&entry.deps[1]===1);
+  const cleanup=effect.fn();await flushPanel();
+  clickButton(ui,'查看构建物');await flushPanel();
+  await findButton(ui,'清理此文件',dialog(ui)).props.onClick();await flushPanel();
+  assert.match(ui.text(ui.render()),/部分图廊图片已移除/);
+  assert.match(ui.text(dialog(ui)),/部分图廊图片已移除/,'the rejected preview reports inside the open detail');
+  assert.doesNotMatch(ui.text(ui.render()),/确认清理构建物/,'a rejected preview must not open the confirmation dialog');
+  cleanup();
+});
+
+test('a gallery thumbnail opens a full-size preview of the build',async()=>{
+  const item={id:OUTPUT_FILE_ID,name:'output.png',role:'result',mimeType:'image/png',size:68,prompt:'雨后的山谷，16:9 横幅',params:{model:'gpt-image-2',resolution:'2k'},referenceFiles:[],availability:'available',canDelete:true,canReuse:true};
+  const {ui,requests}=taskPanel(request=>{
+    if(request.path.startsWith('/local/gallery?'))return {items:[item],total:1,page:1,pageSize:12,pageCount:1,storage:{managedBytes:68,fileCount:1,missingCount:0},scopeNote:'仅清理副本'};
+    if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
+  });
+  clickButton(ui,'图廊');
+  const effect=ui.effects().find(entry=>entry.deps?.[0]==='gallery'&&entry.deps[1]===1);
+  const cleanup=effect.fn();await flushPanel();
+  const zoom=ui.find(ui.render(),node=>node?.type==='button'&&/放大查看/.test(node.props?.['aria-label']||''));
+  assert.ok(zoom,'the thumbnail is a zoom control');
+  assert.notEqual(zoom.props.disabled,true,'an available thumbnail can be zoomed');
+  zoom.props.onClick();
+  const tree=ui.render();
+  const dialogNode=dialog(ui);
+  assert.ok(dialogNode,'zooming opens a dialog');
+  const image=ui.find(dialogNode,node=>node?.type==='img');
+  assert.ok(image,'the dialog shows the full-size image');
+  assert.match(image.props.src,/^data:image\/png;base64,/);
+  assert.match(ui.text(dialogNode),/雨后的山谷/);
+  assert.equal(requests.filter(r=>r.method==='POST').length,0,'zooming never posts');
+  await findButton(ui,'关闭',dialogNode).props.onClick();await flushPanel();
+  assert.equal(dialog(ui),undefined);
+  assert.equal(ui.text(ui.render()).includes('共 1 个构建物'),true,'the gallery stays where it was');
+  cleanup();
+});
+
+test('gallery reports upstream originals and cleans them after confirmation',async()=>{
+  let remaining={total:6,bytes:12896778};
+  const {ui,requests}=taskPanel(request=>{
+    if(request.path.startsWith('/local/gallery?'))return {items:[],total:0,page:1,pageSize:12,pageCount:1,storage:{managedBytes:0,fileCount:0,missingCount:0},scopeNote:'仅清理副本'};
+    if(request.path==='/local/upstream-images')return {items:[],...remaining};
+    if(request.path==='/local/upstream-images/delete'){assert.equal(request.body.all,true);remaining={total:0,bytes:0};return {removed:6,bytes:12896778};}
+  });
+  clickButton(ui,'图廊');
+  const effect=ui.effects().find(entry=>entry.deps?.[0]==='gallery'&&entry.deps[1]===1);
+  const cleanup=effect.fn();await flushPanel();await flushPanel();
+  assert.match(ui.text(ui.render()),/服务器原图 6 张/);
+  assert.match(ui.text(ui.render()),/12\.30 MB/);
+  clickButton(ui,'清理原图');
+  assert.equal(requests.filter(r=>r.path==='/local/upstream-images/delete').length,0,'cleanup waits for confirmation');
+  assert.match(ui.text(dialog(ui)),/将删除 6 张原图/);
+  assert.match(ui.text(dialog(ui)),/无法恢复/);
+  await findButton(ui,'确认清理原图',dialog(ui)).props.onClick();await flushPanel();await flushPanel();
+  assert.equal(requests.filter(r=>r.path==='/local/upstream-images/delete').length,1);
+  assert.match(ui.text(ui.render()),/已清理 6 张原图/);
+  assert.equal(dialog(ui),undefined);
+  cleanup();
+});
+
+test('gallery cards clean a file without opening its detail dialog',async()=>{
+  const removable={id:OUTPUT_FILE_ID,name:'output.png',role:'result',mimeType:'image/png',size:68,prompt:'可清理的构建物',params:{model:'gpt-image-2'},referenceFiles:[],availability:'available',canDelete:true,canReuse:true};
+  const kept={id:INPUT_FILE_ID,name:'input.png',role:'input',mimeType:'image/png',size:68,prompt:'被引用的参考图',params:{model:'gpt-image-2'},referenceFiles:[],availability:'available',canDelete:false,deleteReason:'其他任务仍引用此图片，已保留',canReuse:false,reuseReason:'GIF 暂不支持作为图片参考'};
+  let deleted=false;
+  const {ui,requests}=taskPanel(request=>{
+    if(request.path.startsWith('/local/gallery?')){const items=deleted?[]:[removable,kept];return {items,total:items.length,page:1,pageSize:12,pageCount:1,storage:{managedBytes:136,fileCount:2,missingCount:0},scopeNote:'仅清理副本'};}
+    if(request.path==='/local/gallery/delete-preview'){assert.deepEqual(request.body.ids,[OUTPUT_FILE_ID]);return {confirmationToken:'t2',files:[{id:OUTPUT_FILE_ID,name:'output.png',size:68,canDelete:true}],estimatedBytes:68};}
+    if(request.path==='/local/gallery/delete'){deleted=true;return {removed:1,removedBytes:68,alreadyMissing:0,skipped:0,failed:0};}
+    if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
+  });
+  clickButton(ui,'图廊');
+  const effect=ui.effects().find(entry=>entry.deps?.[0]==='gallery'&&entry.deps[1]===1);
+  const cleanup=effect.fn();await flushPanel();
+  // A protected card states why it cannot be cleaned and stays disabled.
+  const cards=ui.flatten(ui.render()).filter(node=>node?.props?.className==='c2a-gallery-card');
+  assert.equal(cards.length,2);
+  const keptButton=ui.flatten(cards[1]).find(node=>node?.type==='button'&&ui.text(node)==='清理');
+  assert.equal(keptButton.props.disabled,true);
+  assert.match(keptButton.props.title,/其他任务仍引用/);
+  // The removable card cleans straight from the list, through the same confirmation.
+  const cleanButton=ui.flatten(cards[0]).find(node=>node?.type==='button'&&ui.text(node)==='清理');
+  assert.equal(cleanButton.props.disabled,false);
+  await cleanButton.props.onClick();await flushPanel();
+  assert.equal(requests.filter(r=>r.path==='/local/gallery/delete').length,0,'cleanup still requires confirmation');
+  assert.match(ui.text(dialog(ui)),/预计释放 68 B/);
+  await findButton(ui,'确认清理文件',dialog(ui)).props.onClick();await flushPanel();
+  assert.equal(requests.filter(r=>r.path==='/local/gallery/delete').length,1);
+  assert.match(ui.text(ui.render()),/已释放 68 B/);
+  assert.equal(dialog(ui),undefined);
+  cleanup();
+});
 
 test('first image-page preferences do not overwrite parameters restored from history',async()=>{
   const task=taskRecord({params:{prompt:'保留历史模型和4K档位',model:'gpt-image-2.6',resolution:'4k'}});
@@ -1287,3 +1437,36 @@ test('proxy and quota controls remain available in a dialog with generic guidanc
   assert.doesNotMatch(source,/DeepSeek|deepseek|priceai/);
 });
 
+test('gallery labels API builds and filters by their source',async()=>{
+  const managed={id:OUTPUT_FILE_ID,name:'a.png',role:'result',mimeType:'image/png',size:68,prompt:'管理页生成',params:{model:'gpt-image-2'},referenceFiles:[],availability:'available',canDelete:true,canReuse:true,taskType:'image'};
+  const api={id:INPUT_FILE_ID,name:'b.png',role:'result',mimeType:'image/png',size:68,prompt:'接口生成',params:{model:'gpt-image-2'},referenceFiles:[],availability:'available',canDelete:true,canReuse:true,taskType:'api_request'};
+  const seen=[];
+  const {ui}=taskPanel(request=>{
+    if(request.path.startsWith('/local/gallery?')){
+      seen.push(request.path);
+      const onlyApi=request.path.includes('source=api');
+      const onlyImage=request.path.includes('source=image');
+      const items=onlyApi?[api]:onlyImage?[managed]:[managed,api];
+      return {items,total:items.length,page:1,pageSize:12,pageCount:1,storage:{managedBytes:136,fileCount:2,missingCount:0},scopeNote:'仅清理副本'};
+    }
+    if(request.path==='/local/upstream-images')return {items:[],total:0,bytes:0};
+    if(request.path.startsWith('/local/task-files/'))return {mimeType:'image/png',b64_json:PIXEL_PNG};
+  });
+  clickButton(ui,'图廊');
+  let effect=ui.effects().filter(entry=>entry.deps?.length===3&&entry.deps[0]==='gallery').at(-1);
+  let cleanup=effect.fn();await flushPanel();
+  const tree=ui.render();
+  assert.match(ui.text(tree),/接口生成/,'API builds carry a badge');
+  assert.ok(ui.find(tree,node=>node?.props?.['aria-pressed']===true&&ui.text(node)==='全部'),'the default filter is 全部');
+  cleanup();
+  clickButton(ui,'接口生成');
+  effect=ui.effects().filter(entry=>entry.deps?.length===3&&entry.deps[0]==='gallery').at(-1);
+  assert.equal(effect.deps[2],'api','changing the source reloads the gallery');
+  cleanup=effect.fn();await flushPanel();
+  assert.ok(seen.some(path=>path.includes('source=api')));
+  const cards=ui.flatten(ui.render()).filter(node=>node?.props?.className==='c2a-gallery-card').map(node=>ui.text(node));
+  assert.equal(cards.length,1);
+  assert.match(cards[0],/接口生成/);
+  assert.doesNotMatch(cards[0],/管理页生成/,'the managed build is filtered out');
+  cleanup();
+});

@@ -20,7 +20,7 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
   const useIsoLayoutEffect=typeof React.useLayoutEffect==='function'?React.useLayoutEffect:useEffect;
   const PANEL='chatgpt2api-dashboard';
   const DEFAULT_URL=options.baseUrl||'http://127.0.0.1:38650';
-  const PAGES=[['overview','总览'],['accounts','号池管理'],['api','API 接入'],['image','图片生成'],['history','历史任务'],['advanced','高级导入'],['settings',text('插件设置','运行设置')]];
+  const PAGES=[['overview','总览'],['accounts','号池管理'],['api','API 接入'],['image','图片生成'],['gallery','图廊'],['history','历史任务'],['advanced','高级导入'],['settings',text('插件设置','运行设置')]];
   const TASK_TYPES={image:'图片生成',gif:'GIF 动画',authorize:'账号授权',quota:'额度刷新',relogin:'重新登录',api_request:'API 请求'};
   const TASK_STATUSES={queued:'排队中',running:'进行中',succeeded:'成功',partial:'部分成功',failed:'失败',interrupted:'已中断 / 结果未知'};
   const ACCOUNT_STATUS_KINDS={正常:'success',normal:'success',active:'success',ok:'success',限流:'warning',limited:'warning',异常:'danger',abnormal:'danger',禁用:'neutral',disabled:'neutral'};
@@ -39,6 +39,11 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
     return match?match[1].replace(/\s/g,''):'';
   }
   function fileBytes(value){const n=Math.max(0,Number(value)||0);return n<1024?`${n} B`:n<1024*1024?`${(n/1024).toFixed(1)} KB`:`${(n/1024/1024).toFixed(2)} MB`}
+  function publicFileUrl(id,mimeType){
+    const extension=mimeType==='image/jpeg'?'jpg':String(mimeType||'').split('/')[1]||'png';
+    const origin=globalThis.location&&/^https?:/.test(location.origin)?location.origin:'';
+    return `${origin}/f/${id}.${extension}`;
+  }
   function derivedSize(params){
     const ratio=detectRatio(params?.prompt||''),tier=String(params?.resolution||'');
     return ratio&&tier&&RATIO_SIZES[ratio]?RATIO_SIZES[ratio][tier]||'':'';
@@ -288,7 +293,14 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
     const [taskFileUrls,setTaskFileUrls]=useState({});
     const [taskFileErrors,setTaskFileErrors]=useState({});
     const [historyBusy,setHistoryBusy]=useState('');
-    const continuationRevision=useRef(0);
+    const [gallery,setGallery]=useState({items:[],page:1,pageSize:12,total:0,pageCount:1,loading:false,error:'',message:'',storage:{},scopeNote:''});
+    const [gallerySource,setGallerySource]=useState('all');
+    const [galleryDetail,setGalleryDetail]=useState({id:'',item:null,loading:false,error:''});
+    const [galleryCleanup,setGalleryCleanup]=useState(null);
+    const [galleryZoom,setGalleryZoom]=useState('');
+    const [originals,setOriginals]=useState({total:0,bytes:0,loading:false,error:'',message:'',busy:false,confirm:false});
+    const [galleryBusy,setGalleryBusy]=useState(false);
+    const galleryListRevision=useRef(0),galleryDetailRevision=useRef(0),continuationRevision=useRef(0);
     const taskFileCache=useRef(new Map());
     const taskFilePending=useRef(new Map());
     const [missingReferenceFiles,setMissingReferenceFiles]=usePanelState('missingReferenceFiles',false);
@@ -359,7 +371,8 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
       setAccountPage(page);
       mainRef.current?.querySelector('.c2a-account-tablewrap')?.scrollTo({top:0});
     }
-    function changeTab(next){continuationRevision.current++;setAccountDialog('');closeHistoryDetail();setTab(next)}
+    function changeTab(next){continuationRevision.current++;galleryListRevision.current++;closeGalleryDetail();setGalleryCleanup(null);setGalleryZoom('');setAccountDialog('');closeHistoryDetail();setTab(next)}
+    function changeGallerySource(next){setGallerySource(next);setGallery(x=>({...x,page:1}))}
     function openAccountDialog(next){setAccountDialog(next)}
     function closeAccountDialog(){setAccountDialog('')}
     function reload(){setHealth(x=>({...x,loading:true}));setRefreshTick(x=>x+1)}
@@ -417,6 +430,12 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
       };
       void poll();return()=>{live=false;clearTimeout(timer)};
     },[tab,taskFilters.type,taskFilters.status,taskFilters.from,taskFilters.to,taskHistory.page,taskHistory.pageSize,historyDialogId]);
+    useEffect(()=>{
+      if(tab!=='gallery')return;
+      void loadGallery();
+      void loadOriginals();
+      return()=>{galleryListRevision.current++};
+    },[tab,gallery.page,gallerySource]);
     useEffect(()=>{
       const tracked=[imageResult.loading&&imageResult.taskId?['image',imageResult.taskId]:null,credentialTaskId?['authorize',credentialTaskId]:null,quotaTaskId?['quota',quotaTaskId]:null,reloginTaskId?['relogin',reloginTaskId]:null].filter(Boolean);
       if(!tracked.length)return;
@@ -598,7 +617,7 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
         setImageOverrides({size:params.size&&params.size!==derivedSize(params)?params.size:'',quality:params.quality||'auto'});
         setAnimatedGif(resultFile?false:task.type==='gif');setGifFrameCount(params.frame_count||9);setGifFrameDuration(params.frame_duration_ms||200);
         setImageFiles(files);setMissingReferenceFiles(!resultFile&&Number(params.referenceCount||0)>files.length);changeTab('image');
-      }catch(e){if(revision===continuationRevision.current){const error='读取参考图片失败：'+shortError(e);setHistoryDetail(x=>({...x,error}))}}
+      }catch(e){if(revision===continuationRevision.current){const error='读取参考图片失败：'+shortError(e);setHistoryDetail(x=>({...x,error}));setGalleryDetail(x=>({...x,error}))}}
       finally{setHistoryBusy('')}
     }
     function reuseImageTask(task){return restoreImageEditor(task)}
@@ -606,8 +625,136 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
     function renderTaskFiles(files,task){
       return h('div',{className:'c2a-task-files'},...files.map(file=>h('div',{key:file.id,className:'c2a-task-file'},
         taskFileUrls[file.id]&&!taskFileErrors[file.id]?h(React.Fragment,null,h('img',{src:taskFileUrls[file.id],alt:file.role==='input'?'任务参考图':'任务生成结果',onError:()=>setTaskFileErrors(x=>({...x,[file.id]:'图片无法解码，文件可能已损坏'}))}),h('a',{className:'c2a-download',href:taskFileUrls[file.id],download:`chatgpt2api-${file.id}.${file.mimeType==='image/jpeg'?'jpg':file.mimeType?.split('/')[1]||'png'}`},'下载'+(file.role==='input'?'参考图':'结果'))):h('div',{className:'c2a-task-file-placeholder',role:taskFileErrors[file.id]?'alert':'status'},taskFileErrors[file.id]||'正在读取图片…'),
-        task&&file.role!=='input'?h(React.Fragment,null,h(Btn,{onClick:()=>restoreImageEditor(task,file),disabled:!!historyBusy||imageResult.loading||!!resultReuseReason(file)||!!taskFileErrors[file.id]},'用此结果继续生图'),resultReuseReason(file)?h('p',{className:'c2a-help'},resultReuseReason(file)):null):null
+        task&&file.role!=='input'?h(React.Fragment,null,h(Btn,{onClick:()=>restoreImageEditor(task,file),disabled:!!historyBusy||galleryBusy||imageResult.loading||!!resultReuseReason(file)||!!taskFileErrors[file.id]},'用此结果继续生图'),resultReuseReason(file)?h('p',{className:'c2a-help'},resultReuseReason(file)):null):null
       )));
+    }
+    async function loadGallery(){
+      const revision=++galleryListRevision.current;
+      setGallery(x=>({...x,loading:true,error:''}));
+      try{
+        const result=await upstream(`/local/gallery?page=${gallery.page}&pageSize=${gallery.pageSize}&source=${gallerySource}`,{timeoutMs:30000});
+        if(revision!==galleryListRevision.current)return;
+        const items=Array.isArray(result.items)?result.items:[];
+        setGallery(x=>({...x,...result,items,loading:false,error:''}));
+        setTaskFileUrls({});setTaskFileErrors({});
+        // Previews are full data URLs, so cap both concurrency and per-page bytes.
+        let budget=GALLERY_PAGE_BYTES;const skip=new Set();
+        for(let i=0;i<items.length;i+=3){
+          if(revision!==galleryListRevision.current)return;
+          const batch=items.slice(i,i+3).filter(f=>f.availability==='available');
+          for(const file of batch){
+            const over=Number(file.size)>GALLERY_ITEM_BYTES;
+            const full=!over&&budget-Number(file.size||0)<0;
+            if(over||full){skip.add(file.id);setTaskFileErrors(x=>({...x,[file.id]:over?'图片较大，打开构建物详情查看':'本页图片较多，打开构建物详情查看'}));continue;}
+            budget-=Number(file.size||0);
+          }
+          await Promise.all(batch.filter(f=>!skip.has(f.id)).map(async file=>{
+            try{const url=await loadTaskFile(file);if(revision===galleryListRevision.current)setTaskFileUrls(x=>({...x,[file.id]:url}))}
+            catch(e){if(revision===galleryListRevision.current)setTaskFileErrors(x=>({...x,[file.id]:shortError(e)}))}
+          }));
+        }
+      }catch(e){if(revision===galleryListRevision.current)setGallery(x=>({...x,loading:false,error:shortError(e)}))}
+    }
+    function closeGalleryDetail(){galleryDetailRevision.current++;setGalleryDetail({id:'',item:null,loading:false,error:''})}
+    async function loadOriginals(){
+      setOriginals(x=>({...x,loading:true,error:''}));
+      try{
+        const result=await upstream('/local/upstream-images',{timeoutMs:30000});
+        setOriginals(x=>({...x,total:Number(result.total)||0,bytes:Number(result.bytes)||0,loading:false}));
+      }catch(e){setOriginals(x=>({...x,loading:false,error:shortError(e)}))}
+    }
+    async function deleteOriginals(){
+      if(originals.busy)return;
+      setOriginals(x=>({...x,busy:true,error:'',message:''}));
+      try{
+        const result=await upstream('/local/upstream-images/delete',{method:'POST',body:{all:true},timeoutMs:120000});
+        setOriginals(x=>({...x,busy:false,confirm:false,message:`已清理 ${result.removed||0} 张原图，已释放 ${fileBytes(result.bytes)}。`}));
+        await loadOriginals();
+      }catch(e){setOriginals(x=>({...x,busy:false,error:shortError(e)}))}
+    }
+    async function openGalleryDetail(id){
+      const revision=++galleryDetailRevision.current;
+      setGalleryDetail({id,item:null,loading:true,error:''});
+      try{
+        const response=await upstream('/local/gallery/'+encodeURIComponent(id),{timeoutMs:15000});
+        if(revision!==galleryDetailRevision.current)return;
+        const item=response.item;if(!item)throw Error('图廊未返回该构建物');setGalleryDetail({id,item,loading:false,error:''});
+        await Promise.all([item,...(item.referenceFiles||[])].slice(0,5).map(async file=>{
+          try{const url=await loadTaskFile(file);if(revision===galleryDetailRevision.current)setTaskFileUrls(x=>({...x,[file.id]:url}))}
+          catch(e){if(revision===galleryDetailRevision.current)setTaskFileErrors(x=>({...x,[file.id]:shortError(e)}))}
+        }));
+      }catch(e){if(revision===galleryDetailRevision.current)setGalleryDetail(x=>({...x,loading:false,error:shortError(e)}))}
+    }
+    async function previewGalleryDelete(ids){
+      if(galleryBusy||!ids.length)return;
+      galleryListRevision.current++;
+      setGalleryBusy(true);setGallery(x=>({...x,error:'',message:''}));
+      try{
+        const preview=await upstream('/local/gallery/delete-preview',{method:'POST',body:{ids},timeoutMs:30000});
+        closeGalleryDetail();setGalleryCleanup({...preview,ids,error:''});
+      }catch(e){const error=shortError(e);setGallery(x=>({...x,error}));setGalleryDetail(x=>({...x,error}))}
+      finally{setGalleryBusy(false)}
+    }
+    async function deleteGalleryFiles(){
+      if(galleryBusy||!galleryCleanup)return;
+      galleryListRevision.current++;
+      setGalleryBusy(true);
+      try{
+        const result=await upstream('/local/gallery/delete',{method:'POST',body:{ids:galleryCleanup.ids,confirmationToken:galleryCleanup.confirmationToken},timeoutMs:45000});
+        setGalleryCleanup(null);taskFileCache.current.clear();
+        setGallery(x=>({...x,message:`已清理 ${result.removed||0} 个文件，已释放 ${fileBytes(result.removedBytes)}；已缺失 ${result.alreadyMissing||0}，跳过 ${result.skipped||0}，失败 ${result.failed||0}。`}));
+        await loadGallery();
+      }catch(e){setGalleryCleanup(x=>x?{...x,error:shortError(e)}:x)}finally{setGalleryBusy(false)}
+    }
+    function renderGalleryDetail(){
+      const item=galleryDetail.item;
+      return h(Modal,{title:'构建物详情',id:'c2a-gallery-detail-title',wide:true,onClose:closeGalleryDetail,note:'用此结果继续生图会填入编辑器，点击生成后才会创建新任务。'},
+        galleryDetail.loading?h('p',{role:'status'},'正在读取构建物…'):null,
+        galleryDetail.error?h('p',{className:'c2a-alert',role:'alert'},galleryDetail.error):null,
+        item?h(React.Fragment,null,
+          renderTaskFiles([item],{id:item.taskId,params:{...item.params,prompt:item.prompt||item.params?.prompt},type:item.taskType}),
+          h('h4',null,'提示词'),h('p',{className:'c2a-task-prompt'},item.prompt||item.params?.prompt||'未记录提示词'),
+          h('h4',null,'参数配置'),h('div',{className:'c2a-task-meta'},...Object.entries(item.params||{}).filter(([key])=>key!=='prompt').map(([key,value])=>h('span',{key},key+'：'+String(value)))),
+          h('h4',null,'外链'),
+          h('div',{className:'c2a-formrow'},
+            h('input',{className:'c2a-input',readOnly:true,value:publicFileUrl(item.id,item.mimeType),'aria-label':'图片外链',onFocus:e=>e.target.select()}),
+            h(Btn,{onClick:()=>copyWithFeedback(publicFileUrl(item.id,item.mimeType),'gallery-link-'+item.id)},copiedId==='gallery-link-'+item.id?'已复制':'复制链接')
+          ),
+          h('p',{className:'c2a-help'},'拿到链接的人无需登录即可打开；文件被清理后链接失效。'),
+          h('h4',null,'参考图片'),item.referenceFiles?.length?renderTaskFiles(item.referenceFiles):h('p',{className:'c2a-help'},'未记录参考图片'),
+          h('p',{className:'c2a-help'},`${formatKeyDate(item.createdAt)} · ${fileBytes(item.size)}${item.orphan?' · 原任务记录已移除':''}${item.role==='unknown'?' · 文件来源未知':''}`),
+          item.deleteReason?h('p',{className:'c2a-help'},item.deleteReason):null,
+          h(Btn,{danger:true,onClick:()=>previewGalleryDelete([item.id]),disabled:galleryBusy||!item.canDelete},'清理此文件')
+        ):null);
+    }
+    function renderOriginalsCleanup(){
+      return h(Modal,{title:'确认清理服务器原图',id:'c2a-originals-title',wide:true,onClose:()=>{if(!originals.busy)setOriginals(x=>({...x,confirm:false}))},note:'原图删除后无法恢复；图廊副本、任务记录和提示词不受影响。'},
+        h('p',null,`将删除 ${originals.total} 张原图，预计释放 ${fileBytes(originals.bytes)}。`),
+        h('p',{className:'c2a-help'},'这里清理的是上游生图服务自己保存的原图目录；图廊卡片里的清理只删除预览副本。'),
+        originals.error?h('p',{className:'c2a-alert',role:'alert'},originals.error):null,
+        h('div',{className:'c2a-formrow'},
+          h(Btn,{onClick:()=>setOriginals(x=>({...x,confirm:false})),disabled:originals.busy},'取消'),
+          h(Btn,{danger:true,onClick:deleteOriginals,disabled:originals.busy},originals.busy?'正在清理…':'确认清理原图')
+        )
+      );
+    }
+    function renderGalleryZoom(){
+      const item=gallery.items.find(current=>current.id===galleryZoom);
+      if(!item)return null;
+      return h(Modal,{title:'构建物预览',id:'c2a-gallery-zoom-title',wide:true,onClose:()=>setGalleryZoom(''),note:'关闭后回到图廊，构建物不会被修改。'},
+        taskFileUrls[item.id]&&!taskFileErrors[item.id]?h('img',{className:'c2a-reference-full',src:taskFileUrls[item.id],alt:item.prompt||'构建物'}):
+          h('p',{className:'c2a-alert',role:'alert'},taskFileErrors[item.id]||'图片尚未读取完成，请稍后重试'),
+        h('p',{className:'c2a-reference-filename'},`${item.name||item.id} · ${fileBytes(item.size)}`),
+        item.prompt?h('p',{className:'c2a-task-prompt'},item.prompt):null
+      );
+    }
+    function renderGalleryCleanup(){
+      return h(Modal,{title:'确认清理构建物',id:'c2a-gallery-cleanup-title',wide:true,onClose:()=>{if(!galleryBusy)setGalleryCleanup(null)},note:'文件清理后将从服务器移除，历史记录中的相应图片也会失效；任务记录、提示词与参考关系仍保留。'},
+        h('p',null,`预计释放 ${fileBytes(galleryCleanup.estimatedBytes)}；以下为此次检查结果，执行时会再次检查文件状态。`),
+        h('p',{className:'c2a-help'},gallery.scopeNote||'仅清理 task-files 中的副本，上游原始图片保留。'),
+        h('ul',{className:'c2a-gallery-cleanup'},...(galleryCleanup.files||[]).map(file=>h('li',{key:file.id},`${file.name||file.id} · ${fileBytes(file.size)} · ${file.canDelete?'可清理':file.deleteReason||'保留'}`))),
+        galleryCleanup.error?h('p',{className:'c2a-alert',role:'alert'},galleryCleanup.error):null,
+        h('div',{className:'c2a-formrow'},h(Btn,{onClick:()=>setGalleryCleanup(null),disabled:galleryBusy},'取消'),h(Btn,{danger:true,onClick:deleteGalleryFiles,disabled:galleryBusy||!galleryCleanup.files?.some(file=>file.canDelete)},galleryBusy?'正在清理…':'确认清理文件')));
     }
     function renderHistoryDetail(){
       const task=historyDetail.item;
@@ -1533,6 +1680,52 @@ function createChatGPT2APIDashboard(React, STYLES, options = {}) {
             ))
           ),
           historyDialogId?renderHistoryDetail():null
+        ):
+        tab==='gallery'?h('div',{className:'c2a-workspace c2a-gallery'},
+          h('div',{className:'c2a-sectiontitle'},h('div',null,h('h2',null,'图廊'),h('p',null,'按时间总览已保存的构建物，可查看提示词、参数与参考图，并清理服务器上的图片副本。')),h(Btn,{onClick:()=>loadGallery(),disabled:gallery.loading},gallery.loading?'加载中…':'刷新图廊')),
+          gallery.error?h('div',{className:'c2a-alert',role:'alert'},gallery.error):null,
+          gallery.message?h('p',{className:'c2a-info',role:'status'},gallery.message):null,
+          h('p',{className:'c2a-help'},gallery.scopeNote||'仅清理任务图片副本；保留输入参考图、任务记录及上游 images 原件。'),
+          h('div',{className:'c2a-gallery-summary'},
+            h('span',null,`共 ${gallery.total} 个构建物`),
+            h('span',null,`占用 ${fileBytes(gallery.storage?.managedBytes)}`),
+            h('span',null,`可用 ${gallery.storage?.fileCount||0} 个`),
+            gallery.storage?.missingCount?h('span',null,`缺失 ${gallery.storage.missingCount} 个`):null
+          ),
+          h('div',{className:'c2a-gallery-originals'},
+            h('span',null,originals.loading?'正在统计服务器原图…':`服务器原图 ${originals.total} 张 · ${fileBytes(originals.bytes)}`),
+            originals.message?h('span',{className:'c2a-gallery-originals-done'},originals.message):null,
+            originals.error?h('span',{className:'c2a-gallery-originals-error',role:'alert'},originals.error):null,
+            originals.total?h(Btn,{danger:true,onClick:()=>setOriginals(x=>({...x,confirm:true})),disabled:originals.busy},'清理原图'):null
+          ),
+          h('div',{className:'c2a-gallery-sources',role:'group','aria-label':'构建物来源'},
+            ...[['all','全部'],['image','管理页生成'],['api','接口生成']].map(([value,label])=>
+              h('button',{key:value,type:'button',className:'c2a-gallery-source'+(gallerySource===value?' selected':''),'aria-pressed':gallerySource===value,onClick:()=>changeGallerySource(value)},label))
+          ),
+          gallery.items.length?h('div',{className:'c2a-gallery-grid'},...gallery.items.map(item=>h('figure',{key:item.id,className:'c2a-gallery-card'},
+            h('button',{type:'button',className:'c2a-gallery-thumb',disabled:!taskFileUrls[item.id]||!!taskFileErrors[item.id],'aria-label':`放大查看：${item.prompt||item.id}`,title:item.prompt||'',onClick:()=>setGalleryZoom(item.id)},
+              taskFileUrls[item.id]&&!taskFileErrors[item.id]?h('img',{src:taskFileUrls[item.id],alt:item.prompt||'构建物',loading:'lazy',onError:()=>setTaskFileErrors(x=>({...x,[item.id]:'图片无法解码，文件可能已损坏'}))}):
+              h('div',{className:'c2a-task-file-placeholder',role:taskFileErrors[item.id]?'alert':'status'},taskFileErrors[item.id]||(item.availability==='available'?'正在读取图片…':'图片已缺失'))
+            ),
+            h('figcaption',null,
+              item.taskType==='api_request'?h('span',{className:'c2a-gallery-badge'},'接口生成'):null,
+              h('p',{className:'c2a-gallery-prompt',title:item.prompt||''},item.prompt||'未记录提示词'),
+              h('p',{className:'c2a-gallery-meta'},`${formatKeyDate(item.createdAt)} · ${fileBytes(item.size)}${item.orphan?' · 原任务已移除':''}`),
+              h('div',{className:'c2a-gallery-actions'},
+                h(Btn,{onClick:()=>openGalleryDetail(item.id),disabled:galleryDetail.loading},'查看构建物'),
+                h(Btn,{danger:true,onClick:()=>previewGalleryDelete([item.id]),disabled:galleryBusy||!item.canDelete,title:item.canDelete?'清理此文件并释放服务器空间':item.deleteReason||'此文件暂不可清理'},'清理')
+              )
+            )
+          ))):h('div',{className:'c2a-emptymini',role:'status'},gallery.loading?'正在读取图廊…':'还没有保存的构建物；生成图片后会出现在这里。'),
+          h('div',{className:'c2a-pagination'},h('span',null,`共 ${gallery.total} 个 · 第 ${gallery.page} / ${gallery.pageCount} 页`),
+            h('div',{className:'c2a-pagination-controls'},
+              h(Btn,{disabled:gallery.loading||gallery.page<=1,onClick:()=>setGallery(x=>({...x,page:x.page-1}))},'上一页'),
+              h(Btn,{disabled:gallery.loading||gallery.page>=gallery.pageCount,onClick:()=>setGallery(x=>({...x,page:x.page+1}))},'下一页')
+            )),
+          galleryDetail.id?renderGalleryDetail():null,
+          galleryCleanup?renderGalleryCleanup():null,
+          galleryZoom?renderGalleryZoom():null,
+          originals.confirm?renderOriginalsCleanup():null
         ):
         tab==='advanced'?h('div',{className:'c2a-workspace'},
           h('div',{className:'c2a-sectiontitle'},h('div',null,h('h2',null,'高级账号导入'),h('p',null,text('使用本插件原生界面管理账号来源；不依赖原项目 Next.js 网页或额外部署。','管理已授权的账号来源，可导入 JSON、CPA 或 sub2api 账号。'))),h(Btn,{onClick:refreshPools,disabled:advancedBusy},advancedBusy?'处理中…':'刷新连接')),
