@@ -159,9 +159,9 @@ test('guest endpoints refuse unknown paths and methods',async t=>{
   }
 });
 test('a reverse proxy listed in C2A_TRUSTED_PROXIES may report the visitor address',()=>{
-  const req={socket:{remoteAddress:'47.108.14.123'}, headers:{'x-real-ip':'198.51.100.42'}};
-  assert.equal(clientIp(req, new Set()), '47.108.14.123', 'an unlisted peer cannot choose its bucket');
-  assert.equal(clientIp(req, new Set(['47.108.14.123'])), '198.51.100.42');
+  const req={socket:{remoteAddress:'203.0.113.10'}, headers:{'x-real-ip':'198.51.100.42'}};
+  assert.equal(clientIp(req, new Set()), '203.0.113.10', 'an unlisted peer cannot choose its bucket');
+  assert.equal(clientIp(req, new Set(['203.0.113.10'])), '198.51.100.42');
 });
 
 test('guest reference images are capped by count and total size',async t=>{

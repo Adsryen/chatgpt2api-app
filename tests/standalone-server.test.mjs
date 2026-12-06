@@ -110,16 +110,16 @@ test('independent management starts without DSH and requires its own browser ses
 });
 
 test('an operator-supplied management token survives restarts of the process',async t=>{
-  const f = await fixture(t,{sessionToken:'1594959462'});
-  assert.equal(f.token,'1594959462','the login link carries the configured token');
-  assert.equal(f.app.sessionToken,'1594959462');
+  const f = await fixture(t,{sessionToken:'unit-test-token'});
+  assert.equal(f.token,'unit-test-token','the login link carries the configured token');
+  assert.equal(f.app.sessionToken,'unit-test-token');
   const {cookie,setCookie} = await f.login();
-  assert.ok(!cookie.includes('1594959462'),'the session cookie never contains the management token');
+  assert.ok(!cookie.includes('unit-test-token'),'the session cookie never contains the management token');
   assert.match(setCookie,/HttpOnly/i);
   assert.deepEqual(await (await f.request('/api/session',{cookie})).json(),{authenticated:true});
   // A second process with the same setting accepts the same token and rejects others.
-  const again = await fixture(t,{sessionToken:'1594959462'});
-  assert.equal(again.token,'1594959462');
+  const again = await fixture(t,{sessionToken:'unit-test-token'});
+  assert.equal(again.token,'unit-test-token');
   const wrong = await again.request('/api/session',{method:'POST',origin:again.url,body:{token:'1594959463'}});
   assert.equal(wrong.status,401);
 });
