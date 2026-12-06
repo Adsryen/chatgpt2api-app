@@ -30,6 +30,7 @@ const detailBody = $('detail-body');
 const detailClose = $('detail-close');
 const previews = new Map();
 let selection = [];
+let detailRequest = 0;
 
 let busy = false;
 let ticker = null;
@@ -200,6 +201,7 @@ function openDetail() {
 }
 
 function closeDetail() {
+  detailRequest += 1;
   if (!detailEl) return;
   if (typeof detailEl.close === 'function' && detailEl.open) detailEl.close();
   else detailEl.removeAttribute('open');
@@ -303,8 +305,10 @@ function renderDetail(task) {
 }
 
 async function showDetail(taskId) {
+  const requestId = ++detailRequest;
   try {
     const task = await request(`/guest-api/tasks/${taskId}`);
+    if (requestId !== detailRequest) return;
     renderDetail(task);
     openDetail();
   } catch (error) {
