@@ -77,7 +77,7 @@ test('guest generation is accepted, counted, and only visible to its owner',asyn
     assert.equal(payload.body.type, 'image');
     const id = '11111111-1111-4111-8111-111111111111';
     tasks.set(id, {id, type:'image', status:'succeeded', createdAt:new Date().toISOString(),
-      params:{prompt:'一只猫', referenceFiles:[{id:'33333333-3333-4333-8333-333333333333', mimeType:'image/png', size:5, role:'input'}]},
+      params:{prompt:'一只猫', model:'gpt-image-2', size:'1024x1024', referenceFiles:[{id:'33333333-3333-4333-8333-333333333333', mimeType:'image/png', size:5, role:'input'}]},
       files:[{id:'22222222-2222-4222-8222-222222222222', mimeType:'image/png', size:10, role:'result'}]});
     created.push(payload.body.params);
     return {task:{id}};
@@ -100,6 +100,8 @@ test('guest generation is accepted, counted, and only visible to its owner',asyn
   assert.equal(mine.status, 200);
   assert.equal(mine.payload.files[0].url.startsWith('/f/'), true);
   assert.equal(mine.payload.prompt, '一只猫', 'the guest can read back its own prompt');
+  assert.equal(mine.payload.model, 'gpt-image-2', 'parameters needed to regenerate are returned');
+  assert.equal(mine.payload.size, '1024x1024');
   assert.equal(mine.payload.references.length, 1);
   assert.equal(mine.payload.references[0].url, '/f/33333333-3333-4333-8333-333333333333.png');
 

@@ -271,6 +271,35 @@ function renderDetail(task) {
   meta.className = 'g-detail-meta';
   meta.textContent = `创建：${new Date(task.createdAt).toLocaleString()}${task.finishedAt ? ` · 完成：${new Date(task.finishedAt).toLocaleString()}` : ''}`;
   detailBody.append(meta);
+
+  const actions = document.createElement('div');
+  actions.className = 'g-detail-actions';
+  const addAction = (label, hint, handler, primary = false) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `g-btn${primary ? ' g-primary' : ''}`;
+    button.textContent = label;
+    if (hint) button.title = hint;
+    button.addEventListener('click', async () => {
+      try {
+        await handler();
+      } catch (error) {
+        showMessage(error.message);
+      }
+    });
+    actions.append(button);
+  };
+  addAction('沿用参数', '把提示词、模型和尺寸填回表单，不立即生成', () => {
+    useParameters(task);
+    closeDetail();
+  });
+  if ((task.files || []).length) {
+    addAction('沿用构建物', '把这次的生成结果加入参考图', () => useResultAsReference(task));
+  }
+  if (task.prompt) {
+    addAction('重新生成', '使用相同参数再生成一张，会消耗 1 张额度', () => regenerate(task), true);
+  }
+  detailBody.append(actions);
 }
 
 async function showDetail(taskId) {
@@ -334,11 +363,43 @@ async function poll(taskId, startedAt = Date.now()) {
   return null;
 }
 
-async function generate() {
-  if (busy) return;
+async function submitGeneration({prompt, model, size, images}) {
+  if (busy) return null;
   busy = true;
   generateEl.disabled = true;
   showMessage('');
+  try {
+    resultCard.hidden = false;
+    resultEl.replaceChildren();
+    const note = document.createElement('p');
+    note.className = 'g-empty';
+    note.textContent = '正在提交…';
+    resultEl.append(note);
+    const body = {prompt, model, size};
+    if (images && images.length) body.images = images;
+    const reply = await request('/guest-api/generate', {method: 'POST', body: JSON.stringify(body)});
+    setQuota(reply.quota);
+    rememberTask(reply.taskId);
+    const startedAt = Date.now();
+    writeJson(PENDING_KEY, {id: reply.taskId, startedAt});
+    startTicker(startedAt);
+    await poll(reply.taskId, startedAt);
+    return reply.taskId;
+  } catch (error) {
+    stopTicker();
+    writeJson(PENDING_KEY, null);
+    if (error.quota) setQuota(error.quota);
+    showMessage(error.message);
+    if (resultCard.hidden === false && !resultEl.childElementCount) resultCard.hidden = true;
+    return null;
+  } finally {
+    busy = false;
+    generateEl.disabled = false;
+  }
+}
+
+async function generate() {
+  if (busy) return;
   try {
     const prompt = promptEl.value.trim();
     if (!prompt) throw new Error('请填写提示词');
@@ -347,31 +408,66 @@ async function generate() {
       const data = await readImageFile(file);
       if (data) images.push(data);
     }
-    resultCard.hidden = false;
-    resultEl.replaceChildren();
-    const note = document.createElement('p');
-    note.className = 'g-empty';
-    note.textContent = '正在提交…';
-    resultEl.append(note);
-    const body = {prompt, model: modelEl.value, size: sizeEl.value};
-    if (images.length) body.images = images;
-    const reply = await request('/guest-api/generate', {method: 'POST', body: JSON.stringify(body)});
-    setQuota(reply.quota);
-    rememberTask(reply.taskId);
-    const startedAt = Date.now();
-    writeJson(PENDING_KEY, {id: reply.taskId, startedAt});
-    startTicker(startedAt);
-    await poll(reply.taskId, startedAt);
+    await submitGeneration({prompt, model: modelEl.value, size: sizeEl.value, images});
   } catch (error) {
-    stopTicker();
-    writeJson(PENDING_KEY, null);
-    if (error.quota) setQuota(error.quota);
     showMessage(error.message);
-    if (resultCard.hidden === false && !resultEl.childElementCount) resultCard.hidden = true;
-  } finally {
-    busy = false;
-    generateEl.disabled = false;
   }
+}
+
+function classSafe(value, allowed, fallback) {
+  return allowed.includes(value) ? value : fallback;
+}
+
+/** Fills the form from a record without submitting anything. */
+function useParameters(task) {
+  promptEl.value = task.prompt || '';
+  modelEl.value = classSafe(task.model, ['gpt-image-2', 'gpt-image-2.6'], modelEl.value);
+  sizeEl.value = classSafe(task.size, ['auto', '1024x1024', '1536x1024', '1024x1536'], 'auto');
+  promptEl.focus();
+  window.scrollTo({top: 0, behavior: 'smooth'});
+}
+
+async function fileFromUrl(url, name) {
+  const response = await fetch(url, {credentials: 'same-origin'});
+  if (!response.ok) throw new Error('读取图片失败');
+  const blob = await response.blob();
+  if (!/^image\/(png|jpeg|webp)$/.test(blob.type)) throw new Error('图片格式不支持');
+  return new File([blob], name, {type: blob.type, lastModified: Date.now()});
+}
+
+async function useResultAsReference(task) {
+  const result = (task.files || [])[0];
+  if (!result) throw new Error('这次没有可用的生成结果');
+  const file = await fileFromUrl(result.url, `result-${task.taskId.slice(0, 8)}.${result.mimeType === 'image/jpeg' ? 'jpg' : (result.mimeType || '').split('/')[1] || 'png'}`);
+  addFiles([file]);
+  closeDetail();
+  showMessage('已将生成结果加入参考图，可修改提示词后再生成');
+  window.scrollTo({top: 0, behavior: 'smooth'});
+}
+
+async function regenerate(task) {
+  if (busy) return;
+  if (!task.prompt) throw new Error('这条记录没有保存提示词');
+  closeDetail();
+  const images = [];
+  for (const [index, reference] of (task.references || []).entries()) {
+    const response = await fetch(reference.url, {credentials: 'same-origin'});
+    if (!response.ok) continue;
+    const blob = await response.blob();
+    const data = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('读取参考图失败'));
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.readAsDataURL(blob);
+    });
+    if (data) images.push(data);
+  }
+  await submitGeneration({
+    prompt: task.prompt,
+    model: classSafe(task.model, ['gpt-image-2', 'gpt-image-2.6'], 'gpt-image-2'),
+    size: classSafe(task.size, ['auto', '1024x1024', '1536x1024', '1024x1536'], 'auto'),
+    images,
+  });
 }
 
 async function renderHistory() {

@@ -135,3 +135,9 @@ input[type="file"] { padding: 7px; font-size: 12px; }
   .g-dialog-body { max-height: calc(92vh - 58px); }
   .g-detail-refs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.g-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.g-detail-actions .g-btn { flex: 1 1 140px; }
+@media (max-width: 560px) {
+  .g-detail-actions { flex-direction: column; }
+  .g-detail-actions .g-btn { width: 100%; padding: 11px 14px; }
+}
