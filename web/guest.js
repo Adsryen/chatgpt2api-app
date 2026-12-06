@@ -1,9 +1,12 @@
 /* Guest console: quota-bound generation with a device-local history. */
+import {estimateSeconds, formatDuration, waitText} from '/guest-wait.js';
 // Old bookmarks pointed at / with a login token in the hash; keep them working
 // by handing the token to the admin entry instead of silently dropping it.
 if (/^#token=/.test(location.hash)) location.replace('/admin' + location.hash);
 
 const STORAGE_KEY = 'c2a_guest_tasks_v1';
+const DURATION_KEY = 'c2a_guest_durations_v1';
+const PENDING_KEY = 'c2a_guest_pending_v1';
 const POLL_MS = 2000;
 const POLL_LIMIT = 150;
 
@@ -21,6 +24,53 @@ const historyEl = $('history');
 const clearEl = $('clear');
 
 let busy = false;
+let ticker = null;
+
+function readJson(key, fallback) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || 'null');
+    return value ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+function expectedSeconds() {
+  return estimateSeconds(readJson(DURATION_KEY, []));
+}
+
+function rememberDuration(seconds) {
+  const samples = readJson(DURATION_KEY, []).filter(value => Number.isFinite(value) && value > 0).slice(-9);
+  samples.push(Math.round(seconds));
+  writeJson(DURATION_KEY, samples);
+}
+
+/** Paints the running state; the estimate comes from this device's own history. */
+function renderWaiting(elapsedSeconds, status = 'running') {
+  resultCard.hidden = false;
+  resultEl.className = 'g-result';
+  resultEl.replaceChildren();
+  const note = document.createElement('p');
+  note.className = 'g-empty';
+  note.textContent = waitText(elapsedSeconds, expectedSeconds(), status);
+  resultEl.append(note);
+}
+
+function stopTicker() {
+  if (ticker) clearInterval(ticker);
+  ticker = null;
+}
+
+function startTicker(startedAt) {
+  stopTicker();
+  const paint = () => renderWaiting((Date.now() - startedAt) / 1000);
+  paint();
+  ticker = setInterval(paint, 1000);
+}
 
 function localTasks() {
   try {
@@ -113,18 +163,27 @@ function renderResult(task) {
   resultEl.append(img, links);
 }
 
-async function poll(taskId) {
+async function poll(taskId, startedAt = Date.now()) {
   for (let i = 0; i < POLL_LIMIT; i += 1) {
     const task = await request(`/guest-api/tasks/${taskId}`);
     setQuota(task.quota);
-    renderResult(task);
+    if (task.status === 'queued' || task.status === 'running') {
+      startTicker(startedAt);
+    } else {
+      stopTicker();
+      renderResult(task);
+    }
     if (['succeeded', 'partial', 'failed', 'interrupted'].includes(task.status)) {
+      stopTicker();
+      writeJson(PENDING_KEY, null);
+      if (task.status === 'succeeded' || task.status === 'partial') rememberDuration((Date.now() - startedAt) / 1000);
       if (task.status === 'failed') showMessage('生成失败，已保留记录，可以重试。');
       await renderHistory();
       return task;
     }
     await new Promise(resolve => setTimeout(resolve, POLL_MS));
   }
+  stopTicker();
   showMessage('生成仍在后台进行，稍后刷新本机记录查看。');
   return null;
 }
@@ -149,8 +208,13 @@ async function generate() {
     const reply = await request('/guest-api/generate', {method: 'POST', body: JSON.stringify(body)});
     setQuota(reply.quota);
     rememberTask(reply.taskId);
-    await poll(reply.taskId);
+    const startedAt = Date.now();
+    writeJson(PENDING_KEY, {id: reply.taskId, startedAt});
+    startTicker(startedAt);
+    await poll(reply.taskId, startedAt);
   } catch (error) {
+    stopTicker();
+    writeJson(PENDING_KEY, null);
     if (error.quota) setQuota(error.quota);
     showMessage(error.message);
     if (resultCard.hidden === false && !resultEl.childElementCount) resultCard.hidden = true;
@@ -213,5 +277,22 @@ clearEl.addEventListener('click', () => {
   renderHistory();
 });
 
+async function resumePending() {
+  const pending = readJson(PENDING_KEY, null);
+  if (!pending || typeof pending.id !== 'string' || !Number.isFinite(pending.startedAt)) return;
+  if (Date.now() - pending.startedAt > 30 * 60 * 1000) {
+    writeJson(PENDING_KEY, null);
+    return;
+  }
+  startTicker(pending.startedAt);
+  try {
+    await poll(pending.id, pending.startedAt);
+  } catch {
+    stopTicker();
+    writeJson(PENDING_KEY, null);
+  }
+}
+
 refreshQuota();
 renderHistory();
+resumePending();

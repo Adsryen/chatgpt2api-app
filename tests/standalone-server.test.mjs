@@ -23,6 +23,7 @@ async function fixture(t, {adminFetch, sessionToken} = {}) {
     'guest.html':'<!doctype html><title>Guest</title><script type="module" src="/guest.js"></script>',
     'guest.js':'export const guest = true;',
     'guest.css':'body { margin: 0; }',
+    'guest-wait.js':'export const wait = true;',
     'private.svg':'<svg xmlns="http://www.w3.org/2000/svg"><title>Private</title></svg>',
     'vendor/preact.mjs':'export const preact = true;',
     '.env':'PRIVATE_WEB_FILE=never-publish',
@@ -341,6 +342,7 @@ test('guests can generate and see only their own tasks',async t=>{
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Guest/);
   assert.equal((await f.request('/guest.js')).status, 200);
+  assert.equal((await f.request('/guest-wait.js')).status, 200, 'the wait-time helper is served');
 
   const quota = await f.request('/guest-api/quota', {headers:{'X-Real-IP':'198.51.100.4'}});
   assert.equal(quota.status, 200);
