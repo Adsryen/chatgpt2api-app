@@ -68,6 +68,7 @@ input[type="file"] { padding: 7px; font-size: 12px; }
 .g-message { margin: 12px 0 0; color: var(--danger); font-size: 13px; }
 .g-h2 { margin: 0 0 10px; font-size: 15px; }
 .g-hint { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+.g-tip { margin: 8px 0 0; padding: 8px 10px; border-left: 2px solid var(--line); border-radius: 0 6px 6px 0; background: rgba(0, 0, 0, 0.02); color: var(--muted); font-size: 12px; line-height: 1.6; }
 .g-between { justify-content: space-between; align-items: center; }
 .g-result img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); display: block; }
 .g-result-links { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }

@@ -10,6 +10,9 @@ const DURATION_KEY = 'c2a_guest_durations_v1';
 const PENDING_KEY = 'c2a_guest_pending_v1';
 const POLL_MS = 2000;
 const POLL_LIMIT = 150;
+// Upstream refuses photo-real portraits and body close-ups with a 400; name a
+// dependable alternative instead of leaving the visitor to guess.
+const FAIL_HINT = '真实人物写真、性感或身体特写类描述容易被上游安全策略拒绝；插画、水彩、景物或虚构角色更稳定。';
 
 const $ = id => document.getElementById(id);
 const promptEl = $('prompt');
@@ -324,7 +327,7 @@ function renderResult(task) {
   if (!file) {
     const note = document.createElement('p');
     note.className = 'g-empty';
-    note.textContent = task.status === 'failed' ? '生成失败，可以调整提示词后重试。' : '正在生成，结果会显示在这里。';
+    note.textContent = task.status === 'failed' ? '生成失败，可以调整提示词后重试。' + FAIL_HINT : '正在生成，结果会显示在这里。';
     resultEl.append(note);
     return;
   }
@@ -356,7 +359,7 @@ async function poll(taskId, startedAt = Date.now()) {
       stopTicker();
       writeJson(PENDING_KEY, null);
       if (task.status === 'succeeded' || task.status === 'partial') rememberDuration((Date.now() - startedAt) / 1000);
-      if (task.status === 'failed') showMessage('生成失败，已保留记录，可以重试。');
+      if (task.status === 'failed') showMessage('生成失败，已保留记录，可以重试。' + FAIL_HINT);
       await renderHistory();
       return task;
     }
